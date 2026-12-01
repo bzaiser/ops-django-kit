@@ -342,6 +342,99 @@ class OpsKitTests(TestCase):
                 add_runtime_kit("domain_kit", tmp_path)
                 self.assertNotIn("domain_kit", load_disabled_kits(tmp_path))
 
+    def test_cleanup_scan_and_confirmed_run_with_grace_and_audit(self):
+        import json
+        import time
+        from datetime import timedelta
+        from django.contrib.sessions.models import Session
+        from django.utils import timezone
+        from ops_kit.models import AuditLog
+
+        non_staff = get_user_model().objects.create_user(username="member_no_ops", password="pw", is_staff=False)
+        self.client.force_login(non_staff)
+        self.assertIn(self.client.get("/ops/backups/cleanup/scan/").status_code, (302, 403))
+
+        with tempfile.TemporaryDirectory() as media_tmp:
+            old_orphan = Path(media_tmp) / "uploads" / "old_orphan.jpg"
+            fresh_file = Path(media_tmp) / "uploads" / "fresh_file.jpg"
+            old_orphan.parent.mkdir(parents=True, exist_ok=True)
+            old_orphan.write_bytes(b"old-orphan-bytes")
+            fresh_file.write_bytes(b"fresh-file-bytes")
+            old_ts = time.time() - (48 * 3600)
+            os.utime(old_orphan, (old_ts, old_ts))
+
+            Session.objects.create(
+                session_key="expired_test_key_1",
+                session_data="{}",
+                expire_date=timezone.now() - timedelta(days=2),
+            )
+
+            with self.settings(MEDIA_ROOT=media_tmp):
+                self.client.force_login(self.staff)
+                scan_resp = self.client.get("/ops/backups/cleanup/scan/")
+                self.assertEqual(scan_resp.status_code, 200)
+                data = scan_resp.json()
+                self.assertEqual(data["orphan_media"]["count"], 1)
+                self.assertEqual(data["orphan_media"]["items"][0]["rel_path"], "uploads/old_orphan.jpg")
+                self.assertGreaterEqual(data["expired_sessions"], 1)
+
+                # Must reject without confirm=1
+                bad = self.client.post(
+                    "/ops/backups/cleanup/run/",
+                    data=json.dumps({"categories": ["orphan_media"]}),
+                    content_type="application/json",
+                )
+                self.assertEqual(bad.status_code, 400)
+                self.assertTrue(old_orphan.exists())
+
+                # Confirmed cleanup removes old orphan & expired session, preserves fresh file, logs AuditLog
+                ok = self.client.post(
+                    "/ops/backups/cleanup/run/",
+                    data=json.dumps({"confirm": "1", "categories": ["orphan_media", "expired_sessions"]}),
+                    content_type="application/json",
+                )
+                self.assertEqual(ok.status_code, 200)
+                summary = ok.json()["summary"]
+                self.assertEqual(summary["deleted_media"], 1)
+                self.assertGreaterEqual(summary["deleted_sessions"], 1)
+                self.assertFalse(old_orphan.exists())
+                self.assertTrue(fresh_file.exists())
+                self.assertTrue(AuditLog.objects.filter(action="ops.cleanup").exists())
+
+    def test_diagnostics_json_and_test_email_with_audit(self):
+        import json
+        from django.core import mail
+        from ops_kit.models import AuditLog
+
+        non_staff = get_user_model().objects.create_user(username="member_diag", password="pw", is_staff=False)
+        self.client.force_login(non_staff)
+        self.assertEqual(self.client.get("/ops/diagnostics/json/").status_code, 403)
+        self.assertEqual(
+            self.client.post("/ops/diagnostics/test-email/", data=json.dumps({"email": "x@example.org"}), content_type="application/json").status_code,
+            403,
+        )
+
+        self.client.force_login(self.staff)
+        diag = self.client.get("/ops/diagnostics/json/")
+        self.assertEqual(diag.status_code, 200)
+        ddata = diag.json()
+        self.assertTrue(ddata["ok"])
+        self.assertIn("disk", ddata)
+        self.assertIn("storage", ddata)
+        self.assertGreaterEqual(len(ddata["checks"]), 4)
+
+        with self.settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"):
+            em = self.client.post(
+                "/ops/diagnostics/test-email/",
+                data=json.dumps({"email": "vorstand@example.org"}),
+                content_type="application/json",
+            )
+            self.assertEqual(em.status_code, 200)
+            self.assertTrue(em.json()["ok"])
+            self.assertEqual(len(mail.outbox), 1)
+            self.assertIn("vorstand@example.org", mail.outbox[0].to)
+            self.assertTrue(AuditLog.objects.filter(action="ops.test_email").exists())
+
     def test_no_missing_migrations(self):
         call_command("makemigrations", "ops_kit", "--check", "--dry-run", verbosity=0)
 

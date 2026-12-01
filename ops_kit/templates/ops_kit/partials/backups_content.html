@@ -142,6 +142,149 @@
     </div>
 </div>
 
+<div class="card shadow-sm mt-4" id="opsDiagnosticsCard">
+    <div class="card-header fw-bold d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-hdd-rack me-1 text-primary"></i>{% trans "vServer-Zustand & Wartung (ohne Plesk)" %}</span>
+        <div class="d-flex gap-2">
+            <a href="{% url 'ops_kit:audit_log' %}" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
+                <i class="bi bi-journal-text me-1"></i>{% trans "Audit-Log" %}
+            </a>
+            <button type="button" id="opsDiagRefreshBtn" class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold">
+                <i class="bi bi-arrow-clockwise me-1"></i>{% trans "Status laden" %}
+            </button>
+        </div>
+    </div>
+    <div class="card-body">
+        <div id="opsDiagLoading" class="small text-muted">{% trans "Lade Server-Status…" %}</div>
+        <div id="opsDiagBody" class="d-none">
+            <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                    <div class="border rounded-3 p-3 h-100 bg-body-tertiary bg-opacity-50">
+                        <div class="d-flex justify-content-between small fw-semibold mb-1">
+                            <span><i class="bi bi-hdd me-1"></i>{% trans "Festplatte" %}</span>
+                            <span id="opsDiagDiskText">—</span>
+                        </div>
+                        <div class="progress rounded-pill mb-2" style="height: 8px;">
+                            <div id="opsDiagDiskBar" class="progress-bar bg-success" style="width: 0%;"></div>
+                        </div>
+                        <div id="opsDiagRamWrap" class="d-none mt-2">
+                            <div class="d-flex justify-content-between small fw-semibold mb-1">
+                                <span><i class="bi bi-memory me-1"></i>{% trans "Arbeitsspeicher (RAM)" %}</span>
+                                <span id="opsDiagRamText">—</span>
+                            </div>
+                            <div class="progress rounded-pill mb-2" style="height: 8px;">
+                                <div id="opsDiagRamBar" class="progress-bar bg-info" style="width: 0%;"></div>
+                            </div>
+                        </div>
+                        <div class="small text-muted mt-2" id="opsDiagStorageText">—</div>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="border rounded-3 p-3 h-100 bg-body-tertiary bg-opacity-50">
+                        <div class="small fw-semibold mb-2"><i class="bi bi-shield-check me-1"></i>{% trans "Produktions- & Sicherheits-Check" %}</div>
+                        <div id="opsDiagChecks" class="d-flex flex-wrap gap-1 mb-2"></div>
+                        <div class="small text-muted" id="opsDiagRuntime">—</div>
+                    </div>
+                </div>
+            </div>
+            <div class="border rounded-3 p-3 bg-body-tertiary bg-opacity-50 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="small">
+                    <span class="fw-semibold"><i class="bi bi-envelope-check me-1"></i>{% trans "E-Mail / SMTP-Test:" %}</span>
+                    <span class="text-muted">{% trans "Prüft sofort, ob der Server Mails zustellen kann." %}</span>
+                </div>
+                <div class="input-group input-group-sm" style="max-width: 360px;">
+                    <input type="email" id="opsDiagEmailInput" class="form-control" value="{{ request.user.email }}" placeholder="empfaenger@beispiel.de">
+                    <button type="button" id="opsDiagEmailBtn" class="btn btn-outline-primary fw-semibold">
+                        <i class="bi bi-send me-1"></i>{% trans "Testmail senden" %}
+                    </button>
+                </div>
+            </div>
+            <div id="opsDiagEmailFeedback" class="alert mt-2 mb-0 d-none small"></div>
+        </div>
+    </div>
+</div>
+
+<div class="card shadow-sm mt-4" id="opsCleanupCard">
+    <div class="card-header fw-bold d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-broom me-1 text-warning"></i>{% trans "Speicher- & Datenmüll-Bereinigung (Orphan-Check)" %}</span>
+        <button type="button" id="opsCleanupScanBtn" class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold">
+            <i class="bi bi-search me-1"></i>{% trans "Jetzt scannen (nur prüfen)" %}
+        </button>
+    </div>
+    <div class="card-body">
+        <p class="small text-muted mb-3">
+            {% trans "Prüft auf verwaiste Mediendateien (älter als 24 Std., nirgends verlinkt), abgelaufene Sitzungen und alte gelesene Meldungen (> 90 Tage). Es wird erst gelöscht, nachdem Sie die Vorschau geprüft und ausdrücklich bestätigt haben." %}
+        </p>
+
+        <div id="opsCleanupEmpty" class="small text-muted fst-italic">
+            {% trans "Klicken Sie auf „Jetzt scannen (nur prüfen)“, um Speicherplatz und mögliche Bereinigungen anzuzeigen." %}
+        </div>
+
+        <div id="opsCleanupResults" class="d-none">
+            <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                    <div class="border rounded-3 p-3 h-100 bg-body-tertiary bg-opacity-50">
+                        <div class="form-check mb-1">
+                            <input class="form-check-input ops-cleanup-cat" type="checkbox" value="orphan_media" id="opsCatOrphanMedia">
+                            <label class="form-check-label fw-semibold small" for="opsCatOrphanMedia">
+                                {% trans "Verwaiste Mediendateien" %}:
+                                <span id="opsOrphanMediaCount" class="badge text-bg-secondary ms-1">0</span>
+                                <span id="opsOrphanMediaSize" class="text-muted ms-1"></span>
+                            </label>
+                        </div>
+                        <details id="opsOrphanMediaDetails" class="small mt-2 d-none">
+                            <summary class="text-primary" style="cursor: pointer;">{% trans "Gefundene Dateien anzeigen" %}</summary>
+                            <ul id="opsOrphanMediaList" class="list-unstyled font-monospace mb-0 mt-2 ps-2" style="max-height: 160px; overflow-y: auto; font-size: 0.75rem;"></ul>
+                        </details>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="border rounded-3 p-3 h-100 bg-body-tertiary bg-opacity-50">
+                        <div class="form-check mb-2">
+                            <input class="form-check-input ops-cleanup-cat" type="checkbox" value="expired_sessions" id="opsCatSessions">
+                            <label class="form-check-label fw-semibold small" for="opsCatSessions">
+                                {% trans "Abgelaufene Sitzungen" %}:
+                                <span id="opsSessionsCount" class="badge text-bg-secondary ms-1">0</span>
+                            </label>
+                        </div>
+                        <div class="form-check mb-2">
+                            <input class="form-check-input ops-cleanup-cat" type="checkbox" value="old_read_notifications" id="opsCatNotifs">
+                            <label class="form-check-label fw-semibold small" for="opsCatNotifs">
+                                {% trans "Gelesene Meldungen (> 90 Tage)" %}:
+                                <span id="opsNotifsCount" class="badge text-bg-secondary ms-1">0</span>
+                            </label>
+                        </div>
+                        <div class="form-check mb-0" id="opsVacuumWrap">
+                            <input class="form-check-input ops-cleanup-cat" type="checkbox" value="sqlite_vacuum" id="opsCatVacuum">
+                            <label class="form-check-label fw-semibold small" for="opsCatVacuum">
+                                {% trans "SQLite-Datenbank komprimieren (VACUUM)" %}
+                                <span id="opsDbSizeLabel" class="text-muted ms-1"></span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="p-3 rounded-3 border border-danger border-opacity-25 bg-danger bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center gap-3">
+                <div>
+                    <div class="form-check mb-1">
+                        <input class="form-check-input" type="checkbox" id="opsCleanupConfirmChk">
+                        <label class="form-check-label small fw-semibold" for="opsCleanupConfirmChk">
+                            {% trans "Ich habe die Vorschau geprüft und möchte die ausgewählten Einträge dauerhaft entfernen." %}
+                        </label>
+                    </div>
+                    <div class="small text-muted"><i class="bi bi-lightbulb me-1"></i>{% trans "Tipp: Vor größeren Bereinigungen oben eine Sicherung erstellen." %}</div>
+                </div>
+                <button type="button" id="opsCleanupRunBtn" class="btn btn-sm btn-danger rounded-pill px-4 fw-bold" disabled>
+                    <i class="bi bi-trash3 me-1"></i>{% trans "Ausgewählte Einträge bereinigen" %}
+                </button>
+            </div>
+        </div>
+
+        <div id="opsCleanupFeedback" class="alert mt-3 mb-0 d-none small"></div>
+    </div>
+</div>
+
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     var btn = document.getElementById('opsStartBackupBtn');
@@ -179,5 +322,217 @@ document.addEventListener('DOMContentLoaded', function () {
             }, 700);
         }).catch(function () { btn.disabled = false; });
     });
+});
+
+document.addEventListener('DOMContentLoaded', function () {
+    var scanBtn = document.getElementById('opsCleanupScanBtn');
+    var emptyEl = document.getElementById('opsCleanupEmpty');
+    var resEl = document.getElementById('opsCleanupResults');
+    var fbEl = document.getElementById('opsCleanupFeedback');
+    var runBtn = document.getElementById('opsCleanupRunBtn');
+    var confirmChk = document.getElementById('opsCleanupConfirmChk');
+    if (!scanBtn) return;
+
+    function fmtBytes(b) {
+        if (!b || b <= 0) return '0 B';
+        if (b < 1024) return b + ' B';
+        if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+        return (b / 1048576).toFixed(2) + ' MB';
+    }
+
+    function syncRunButton() {
+        var anyCat = Array.from(document.querySelectorAll('.ops-cleanup-cat')).some(function (c) { return c.checked; });
+        runBtn.disabled = !(confirmChk.checked && anyCat);
+    }
+    confirmChk.addEventListener('change', syncRunButton);
+    document.querySelectorAll('.ops-cleanup-cat').forEach(function (c) {
+        c.addEventListener('change', syncRunButton);
+    });
+
+    function performScan() {
+        scanBtn.disabled = true;
+        fbEl.classList.add('d-none');
+        fetch("{% url 'ops_kit:cleanup_scan' %}", { credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                scanBtn.disabled = false;
+                emptyEl.classList.add('d-none');
+                resEl.classList.remove('d-none');
+                confirmChk.checked = false;
+
+                var om = data.orphan_media || { count: 0, total_bytes: 0, items: [] };
+                document.getElementById('opsOrphanMediaCount').textContent = om.count;
+                document.getElementById('opsOrphanMediaSize').textContent = om.count ? '(' + fmtBytes(om.total_bytes) + ')' : '';
+                document.getElementById('opsCatOrphanMedia').checked = om.count > 0;
+
+                var det = document.getElementById('opsOrphanMediaDetails');
+                var ul = document.getElementById('opsOrphanMediaList');
+                ul.innerHTML = '';
+                if (om.items && om.items.length) {
+                    det.classList.remove('d-none');
+                    om.items.forEach(function (it) {
+                        var li = document.createElement('li');
+                        li.textContent = it.rel_path + ' (' + fmtBytes(it.size_bytes) + ')';
+                        ul.appendChild(li);
+                    });
+                } else {
+                    det.classList.add('d-none');
+                }
+
+                var sess = data.expired_sessions || 0;
+                document.getElementById('opsSessionsCount').textContent = sess;
+                document.getElementById('opsCatSessions').checked = sess > 0;
+
+                var notifs = data.old_read_notifications || 0;
+                document.getElementById('opsNotifsCount').textContent = notifs;
+                document.getElementById('opsCatNotifs').checked = notifs > 0;
+
+                var vacWrap = document.getElementById('opsVacuumWrap');
+                vacWrap.classList.toggle('d-none', !data.is_sqlite);
+                document.getElementById('opsDbSizeLabel').textContent = data.db_size_bytes ? '(' + fmtBytes(data.db_size_bytes) + ')' : '';
+                document.getElementById('opsCatVacuum').checked = false;
+
+                syncRunButton();
+            })
+            .catch(function () {
+                scanBtn.disabled = false;
+                fbEl.className = 'alert alert-danger mt-3 mb-0 small';
+                fbEl.textContent = 'Scan fehlgeschlagen.';
+            });
+    }
+
+    scanBtn.addEventListener('click', performScan);
+
+    runBtn.addEventListener('click', function () {
+        if (!confirmChk.checked) return;
+        var cats = Array.from(document.querySelectorAll('.ops-cleanup-cat:checked')).map(function (c) { return c.value; });
+        if (!cats.length) return;
+        runBtn.disabled = true;
+        var csrf = (document.querySelector('input[name="csrfmiddlewaretoken"]') || {}).value || '';
+        fetch("{% url 'ops_kit:cleanup_run' %}", {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
+            credentials: 'same-origin',
+            body: JSON.stringify({ confirm: '1', categories: cats })
+        })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+        .then(function (res) {
+            if (!res.ok || !res.data.ok) {
+                fbEl.className = 'alert alert-danger mt-3 mb-0 small';
+                fbEl.textContent = (res.data && res.data.error) || 'Bereinigung fehlgeschlagen.';
+                syncRunButton();
+                return;
+            }
+            var s = res.data.summary || {};
+            var msg = 'Bereinigung abgeschlossen: '
+                + (s.deleted_media || 0) + ' Mediendateien (' + fmtBytes(s.freed_media_bytes || 0) + '), '
+                + (s.deleted_sessions || 0) + ' Sitzungen, '
+                + (s.deleted_notifications || 0) + ' Meldungen entfernt'
+                + (s.vacuum_ran ? ', DB komprimiert (-' + fmtBytes(s.db_saved_bytes || 0) + ')' : '')
+                + '.';
+            performScan();
+            fbEl.className = 'alert alert-success mt-3 mb-0 small';
+            fbEl.textContent = msg;
+        })
+        .catch(function () {
+            fbEl.className = 'alert alert-danger mt-3 mb-0 small';
+            fbEl.textContent = 'Netzwerkfehler bei der Bereinigung.';
+            syncRunButton();
+        });
+    });
+});
+
+document.addEventListener('DOMContentLoaded', function () {
+    var refreshBtn = document.getElementById('opsDiagRefreshBtn');
+    var loadingEl = document.getElementById('opsDiagLoading');
+    var bodyEl = document.getElementById('opsDiagBody');
+    var emailBtn = document.getElementById('opsDiagEmailBtn');
+    var emailInput = document.getElementById('opsDiagEmailInput');
+    var emailFb = document.getElementById('opsDiagEmailFeedback');
+    if (!refreshBtn) return;
+
+    function fmtSize(b) {
+        if (!b || b <= 0) return '0 B';
+        if (b < 1048576) return (b / 1024).toFixed(0) + ' KB';
+        if (b < 1073741824) return (b / 1048576).toFixed(1) + ' MB';
+        return (b / 1073741824).toFixed(2) + ' GB';
+    }
+
+    function loadDiag() {
+        refreshBtn.disabled = true;
+        fetch("{% url 'ops_kit:diagnostics_json' %}", { credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                refreshBtn.disabled = false;
+                loadingEl.classList.add('d-none');
+                bodyEl.classList.remove('d-none');
+
+                var dk = d.disk || {};
+                document.getElementById('opsDiagDiskText').textContent = fmtSize(dk.used_bytes) + ' / ' + fmtSize(dk.total_bytes) + ' (' + (dk.percent || 0) + ' %)';
+                var dBar = document.getElementById('opsDiagDiskBar');
+                dBar.style.width = Math.min(100, dk.percent || 0) + '%';
+                dBar.className = 'progress-bar bg-' + (dk.level === 'danger' ? 'danger' : (dk.level === 'warning' ? 'warning' : 'success'));
+
+                var ramWrap = document.getElementById('opsDiagRamWrap');
+                if (d.ram) {
+                    ramWrap.classList.remove('d-none');
+                    document.getElementById('opsDiagRamText').textContent = fmtSize(d.ram.used_bytes) + ' / ' + fmtSize(d.ram.total_bytes) + ' (' + (d.ram.percent || 0) + ' %)';
+                    var rBar = document.getElementById('opsDiagRamBar');
+                    rBar.style.width = Math.min(100, d.ram.percent || 0) + '%';
+                    rBar.className = 'progress-bar bg-' + (d.ram.level === 'danger' ? 'danger' : (d.ram.level === 'warning' ? 'warning' : 'info'));
+                }
+
+                var st = d.storage || {};
+                document.getElementById('opsDiagStorageText').textContent =
+                    'DB: ' + fmtSize(st.db_bytes) + ' · Medien: ' + fmtSize(st.media_bytes) + ' · Backups: ' + fmtSize(st.backup_bytes);
+
+                var chWrap = document.getElementById('opsDiagChecks');
+                chWrap.innerHTML = '';
+                (d.checks || []).forEach(function (c) {
+                    var sp = document.createElement('span');
+                    sp.className = 'badge rounded-pill ' + (c.ok ? 'text-bg-success' : 'text-bg-warning');
+                    sp.title = c.detail || '';
+                    sp.textContent = (c.ok ? '✓ ' : '! ') + c.label;
+                    chWrap.appendChild(sp);
+                });
+
+                var rt = d.runtime || {};
+                var loadTxt = rt.load_avg ? (' · Load: ' + rt.load_avg.join(', ')) : '';
+                document.getElementById('opsDiagRuntime').textContent =
+                    'Python ' + (rt.python || '') + ' · Django ' + (rt.django || '') + loadTxt;
+            })
+            .catch(function () {
+                refreshBtn.disabled = false;
+                loadingEl.textContent = 'Server-Status konnte nicht geladen werden.';
+            });
+    }
+
+    refreshBtn.addEventListener('click', loadDiag);
+    loadDiag();
+
+    if (emailBtn) {
+        emailBtn.addEventListener('click', function () {
+            emailBtn.disabled = true;
+            emailFb.classList.add('d-none');
+            var csrf = (document.querySelector('input[name="csrfmiddlewaretoken"]') || {}).value || '';
+            fetch("{% url 'ops_kit:diagnostics_test_email' %}", {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
+                credentials: 'same-origin',
+                body: JSON.stringify({ email: (emailInput && emailInput.value) || '' })
+            })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+            .then(function (res) {
+                emailBtn.disabled = false;
+                emailFb.className = 'alert mt-2 mb-0 small ' + (res.ok && res.data.ok ? 'alert-success' : 'alert-danger');
+                emailFb.textContent = (res.data && res.data.message) || 'Unbekannte Antwort.';
+            })
+            .catch(function () {
+                emailBtn.disabled = false;
+                emailFb.className = 'alert alert-danger mt-2 mb-0 small';
+                emailFb.textContent = 'Netzwerkfehler beim E-Mail-Test.';
+            });
+        });
+    }
 });
 </script>

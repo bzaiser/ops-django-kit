@@ -12,5 +12,9 @@ urlpatterns = [
     path("backups/start/", views.backup_start_view, name="backup_start"),
     path("backups/status/<str:job_id>/", views.backup_status_view, name="backup_status"),
     path("backups/download/<str:filename>/", views.backup_download_view, name="backup_download"),
+    path("backups/cleanup/scan/", views.cleanup_scan_view, name="cleanup_scan"),
+    path("backups/cleanup/run/", views.cleanup_run_view, name="cleanup_run"),
+    path("diagnostics/json/", views.diagnostics_json_view, name="diagnostics_json"),
+    path("diagnostics/test-email/", views.diagnostics_test_email_view, name="diagnostics_test_email"),
     path("status.json", views.status_json_view, name="status_json"),
 ]

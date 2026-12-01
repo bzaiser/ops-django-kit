@@ -450,3 +450,82 @@ def backup_download_view(request, filename):
     if not os.path.isfile(fp):
         raise Http404()
     return FileResponse(open(fp, "rb"), as_attachment=True, filename=safe_name)
+
+
+def cleanup_scan_view(request):
+    if not request.user.is_authenticated or not request.user.is_staff:
+        return JsonResponse({"ok": False, "error": "Nur für Administratoren."}, status=403)
+    from .cleanup import scan_garbage
+
+    return JsonResponse(scan_garbage())
+
+
+@require_POST
+def cleanup_run_view(request):
+    if not request.user.is_authenticated or not request.user.is_staff:
+        return JsonResponse({"ok": False, "error": "Nur für Administratoren."}, status=403)
+    import json
+    from .cleanup import run_cleanup
+
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}") if request.content_type == "application/json" else {}
+    except Exception:
+        payload = {}
+
+    confirm = str(payload.get("confirm") or request.POST.get("confirm") or "").strip()
+    if confirm != "1":
+        return JsonResponse(
+            {"ok": False, "error": "Bitte bestätigen Sie die Bereinigung vor der Ausführung."},
+            status=400,
+        )
+
+    categories = payload.get("categories") if isinstance(payload.get("categories"), list) else request.POST.getlist("categories")
+    valid_cats = {"orphan_media", "expired_sessions", "old_read_notifications", "sqlite_vacuum"}
+    chosen = [c for c in (categories or []) if c in valid_cats]
+    if not chosen:
+        return JsonResponse(
+            {"ok": False, "error": "Bitte mindestens eine Kategorie zur Bereinigung auswählen."},
+            status=400,
+        )
+
+    selected_files = payload.get("selected_files") if isinstance(payload.get("selected_files"), list) else None
+    summary = run_cleanup(chosen, selected_files=selected_files)
+    log_audit(
+        request.user,
+        "ops.cleanup",
+        target=", ".join(chosen),
+        details=summary,
+        request=request,
+    )
+    return JsonResponse({"ok": True, "summary": summary})
+
+
+def diagnostics_json_view(request):
+    if not request.user.is_authenticated or not request.user.is_staff:
+        return JsonResponse({"ok": False, "error": "Nur für Administratoren."}, status=403)
+    from .diagnostics import get_system_health
+
+    return JsonResponse(get_system_health())
+
+
+@require_POST
+def diagnostics_test_email_view(request):
+    if not request.user.is_authenticated or not request.user.is_staff:
+        return JsonResponse({"ok": False, "error": "Nur für Administratoren."}, status=403)
+    import json
+    from .diagnostics import send_diagnostic_test_email
+
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}") if request.content_type == "application/json" else {}
+    except Exception:
+        payload = {}
+    to_email = (payload.get("email") or request.POST.get("email") or request.user.email or "").strip()
+    ok, msg = send_diagnostic_test_email(to_email)
+    log_audit(
+        request.user,
+        "ops.test_email",
+        target=to_email or "—",
+        details={"ok": ok, "message": msg},
+        request=request,
+    )
+    return JsonResponse({"ok": ok, "message": msg}, status=200 if ok else 400)
