@@ -403,6 +403,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var maxPolls = 180;
     var count = 0;
 
+    var initialBootId = null;
     var timer = setInterval(function () {
         count++;
         if (count > maxPolls) {
@@ -415,6 +416,7 @@ document.addEventListener('DOMContentLoaded', function () {
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (data) {
                 if (!data) return;
+                if (!initialBootId && data.boot_id) initialBootId = data.boot_id;
                 if (logPre && data.log) {
                     logPre.textContent = data.log;
                     logPre.scrollTop = logPre.scrollHeight;
@@ -426,31 +428,43 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
                 if (data.status !== 'running') {
                     clearInterval(timer);
-                    if (logSpinner) logSpinner.classList.add('d-none');
-                    if (box) box.classList.add('d-none');
+                    if (data.status !== 'updated') {
+                        if (logSpinner) logSpinner.classList.add('d-none');
+                        if (box) box.classList.add('d-none');
+                        window.location.reload();
+                        return;
+                    }
+                    if (txt) txt.textContent = '{% trans "Server startet neu — bitte kurz warten..." %}';
                     var healthUrl = "{% url 'ops_kit:healthz' %}";
                     var tries = 0;
+                    var sawDown = false;
                     function waitForReboot() {
                         tries++;
                         fetch(healthUrl + '?_ts=' + Date.now(), { cache: 'no-store' })
                             .then(function (hr) {
-                                if (hr && hr.ok) {
-                                    window.location.reload();
-                                } else if (tries < 20) {
-                                    setTimeout(waitForReboot, 1000);
-                                } else {
-                                    window.location.reload();
+                                if (!hr || !hr.ok) {
+                                    sawDown = true;
+                                    if (tries < 45) setTimeout(waitForReboot, 1200);
+                                    return;
                                 }
+                                return hr.json().then(function (hd) {
+                                    var rebooted = (hd && hd.boot_id && initialBootId && hd.boot_id !== initialBootId) || sawDown || tries >= 8;
+                                    if (rebooted) {
+                                        window.location.reload();
+                                    } else if (tries < 45) {
+                                        setTimeout(waitForReboot, 1200);
+                                    }
+                                }).catch(function () {
+                                    if (sawDown || tries >= 8) window.location.reload();
+                                    else if (tries < 45) setTimeout(waitForReboot, 1200);
+                                });
                             })
                             .catch(function () {
-                                if (tries < 20) {
-                                    setTimeout(waitForReboot, 1000);
-                                } else {
-                                    window.location.reload();
-                                }
+                                sawDown = true;
+                                if (tries < 45) setTimeout(waitForReboot, 1200);
                             });
                     }
-                    setTimeout(waitForReboot, 1500);
+                    setTimeout(waitForReboot, 3500);
                 }
             })
             .catch(function () {

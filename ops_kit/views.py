@@ -1,6 +1,7 @@
 import os
 import shutil
 import threading
+import uuid
 from pathlib import Path
 
 from django.conf import settings
@@ -26,6 +27,9 @@ from .updater import (
 )
 
 
+_BOOT_ID = uuid.uuid4().hex[:12]
+
+
 def healthz_view(request):
     db_ok = True
     try:
@@ -44,6 +48,7 @@ def healthz_view(request):
             "db": db_ok,
             "disk_free_mb": disk_free_mb,
             "app": getattr(settings, "DESIGN_STUDIO_APP_NAME", "App"),
+            "boot_id": _BOOT_ID,
         },
         status=status_code,
     )
@@ -298,6 +303,7 @@ def status_json_view(request):
         "status": cfg.last_status,
         "log": cfg.last_log or "",
         "last_checked_at": cfg.last_checked_at.isoformat() if cfg.last_checked_at else None,
+        "boot_id": _BOOT_ID,
     })
 
 
