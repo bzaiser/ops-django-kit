@@ -307,26 +307,28 @@ def restart_server_or_container(delay_seconds: float = 1.0):
 
     def _do_restart():
         time.sleep(delay_seconds)
-        # 1. Gunicorn worker: signal master process if present (master is PID 1 in container with exec)
-        ppid = os.getppid()
-        if ppid >= 1 and hasattr(signal, "SIGHUP"):
-            try:
-                os.kill(ppid, signal.SIGHUP)
-            except Exception:
-                pass
-        # 2. Docker: kill PID 1 so Docker (restart: unless-stopped) does a fresh container reload
         is_docker = (
             Path("/.dockerenv").exists()
             or Path("/opt/ds-pkg").exists()
             or bool(os.environ.get("RUNNING_IN_DOCKER"))
         )
         if is_docker:
+            # In Docker (restart: unless-stopped), signal PID 1 directly with SIGTERM/SIGKILL
+            # so the container restarts cleanly (fresh Gunicorn master + WhiteNoise static cache).
+            # Sending SIGHUP first would kill the worker thread before SIGTERM is reached.
             try:
                 if hasattr(signal, "SIGTERM"):
                     os.kill(1, signal.SIGTERM)
-                time.sleep(1.0)
+                time.sleep(1.5)
                 if hasattr(signal, "SIGKILL"):
                     os.kill(1, signal.SIGKILL)
+            except Exception:
+                pass
+            return
+        ppid = os.getppid()
+        if ppid >= 1 and hasattr(signal, "SIGHUP"):
+            try:
+                os.kill(ppid, signal.SIGHUP)
             except Exception:
                 pass
 
