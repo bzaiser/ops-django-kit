@@ -384,6 +384,60 @@ def restart_server_or_container(delay_seconds: float = 1.5):
     t.start()
 
 
+def ensure_kit_external_dependencies(target_dir: str | None = None, log_buf=None) -> list[str]:
+    """Install missing third-party dependencies declared in installed kit metadata
+    while skipping Django core and the Baukasten kits themselves (since kits use --no-deps)."""
+    if is_desktop_frozen():
+        return []
+    import importlib.metadata
+    import re
+
+    skip_norms = {"django", "asgiref", "sqlparse", "tzdata", ""}
+    kit_norms = {re.sub(r"[-_.]+", "-", repo.split("/")[-1]).lower() for repo in KIT_GITHUB_REPOS.values()}
+    missing: dict[str, str] = {}
+
+    for _key, repo in KIT_GITHUB_REPOS.items():
+        dist_name = repo.split("/")[-1]
+        try:
+            reqs = importlib.metadata.requires(dist_name) or []
+        except importlib.metadata.PackageNotFoundError:
+            continue
+        for req_str in reqs:
+            if ";" in req_str and "extra" in req_str.split(";", 1)[1]:
+                continue
+            req_spec = req_str.split(";", 1)[0].strip()
+            if not req_spec:
+                continue
+            pkg_name = re.split(r"[<>=!~\[;\s]", req_spec, 1)[0].strip()
+            norm = re.sub(r"[-_.]+", "-", pkg_name).lower()
+            if norm in skip_norms or norm in kit_norms:
+                continue
+            try:
+                importlib.metadata.distribution(pkg_name)
+            except importlib.metadata.PackageNotFoundError:
+                missing.setdefault(norm, req_spec)
+
+    if not missing:
+        return []
+
+    specs = list(missing.values())
+    cmd = [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--root-user-action=ignore"]
+    eff_target = target_dir if target_dir is not None else get_kit_target_dir()
+    if eff_target:
+        cmd.extend(["--target", eff_target])
+    cmd.extend(specs)
+    try:
+        proc = subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL, timeout=180, capture_output=True, text=True)
+        if log_buf is not None:
+            log_buf.write(f"Kit-Abhängigkeiten installiert: {', '.join(specs)}\n")
+            if proc.stdout:
+                log_buf.write(proc.stdout + "\n")
+    except Exception as exc:
+        if log_buf is not None:
+            log_buf.write(f"Kit-Abhängigkeiten Warnung ({', '.join(specs)}): {exc}\n")
+    return specs
+
+
 def install_kit_package(kit_key: str, user=None, reload_gunicorn: bool = True, profile: str = "all") -> str:
     if kit_key not in KIT_GITHUB_REPOS:
         raise ValueError(f"Unbekanntes Kit: {kit_key}")
@@ -402,6 +456,11 @@ def install_kit_package(kit_key: str, user=None, reload_gunicorn: bool = True, p
     cmd.append(zip_url)
     proc = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=180, check=True)
     out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
+    import io
+    dep_buf = io.StringIO()
+    ensure_kit_external_dependencies(target_dir=target_dir, log_buf=dep_buf)
+    if dep_buf.getvalue():
+        out += "\n" + dep_buf.getvalue()
 
     base_dir = Path(getattr(settings, "BASE_DIR", "."))
     remote_sha = _fetch_remote_head_sha(repo)
@@ -844,19 +903,7 @@ def apply_nas_updates(cfg: UpdateSettings | None = None, reload_gunicorn: bool =
                 call_command("collectstatic", clear=True, interactive=False, stdout=buf)
     else:
         _update_progress(cfg, "▶ [2/4] Keine Kit-Updates nötig (alle Baukasten-Kits aktuell).")
-    if not is_desktop_frozen() and importlib.util.find_spec("PIL") is None:
-        pil_cmd = [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--root-user-action=ignore"]
-        target_dir = get_kit_target_dir()
-        if target_dir:
-            pil_cmd.extend(["--target", target_dir])
-        pil_cmd.append("Pillow>=10.0")
-        try:
-            pproc = subprocess.run(pil_cmd, check=True, stdin=subprocess.DEVNULL, timeout=180, capture_output=True, text=True)
-            buf.write("Pillow (PIL) nachinstalliert.\n")
-            if pproc.stdout:
-                buf.write(pproc.stdout + "\n")
-        except Exception as exc:
-            buf.write(f"Pillow-Hinweis: {exc}\n")
+    ensure_kit_external_dependencies(target_dir=get_kit_target_dir(), log_buf=buf)
     out = buf.getvalue()
 
     _update_progress(cfg, "▶ [3/4] Führe Datenbank-Migrationen & Asset-Sammlung aus...")

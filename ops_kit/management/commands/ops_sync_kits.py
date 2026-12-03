@@ -103,6 +103,11 @@ class Command(BaseCommand):
             except Exception:
                 pass
 
+        from ops_kit.updater import ensure_kit_external_dependencies
+        ext_deps = ensure_kit_external_dependencies(target_dir=target)
+        if ext_deps:
+            self.stdout.write(f"Externe Kit-Abhängigkeiten installiert: {', '.join(ext_deps)}")
+
         if updated_keys:
             dest_label = target or "site-packages"
             self.stdout.write(self.style.SUCCESS(f"Kits synchronisiert ({dest_label}): {', '.join(updated_keys)}"))
