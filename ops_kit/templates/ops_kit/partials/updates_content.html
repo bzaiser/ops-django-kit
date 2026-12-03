@@ -428,9 +428,29 @@ document.addEventListener('DOMContentLoaded', function () {
                     clearInterval(timer);
                     if (logSpinner) logSpinner.classList.add('d-none');
                     if (box) box.classList.add('d-none');
-                    setTimeout(function () {
-                        window.location.reload();
-                    }, 2500);
+                    var healthUrl = "{% url 'ops_kit:healthz' %}";
+                    var tries = 0;
+                    function waitForReboot() {
+                        tries++;
+                        fetch(healthUrl + '?_ts=' + Date.now(), { cache: 'no-store' })
+                            .then(function (hr) {
+                                if (hr && hr.ok) {
+                                    window.location.reload();
+                                } else if (tries < 20) {
+                                    setTimeout(waitForReboot, 1000);
+                                } else {
+                                    window.location.reload();
+                                }
+                            })
+                            .catch(function () {
+                                if (tries < 20) {
+                                    setTimeout(waitForReboot, 1000);
+                                } else {
+                                    window.location.reload();
+                                }
+                            });
+                    }
+                    setTimeout(waitForReboot, 1500);
                 }
             })
             .catch(function () {

@@ -298,49 +298,87 @@ def _auto_wire_kit_in_project(kit_key: str, url_snippet: str) -> list[str]:
     return notes
 
 
-def restart_server_or_container(delay_seconds: float = 1.0):
+def _clear_template_caches():
+    try:
+        from django.template import engines
+        for eng in engines.all():
+            loader = getattr(getattr(eng, "engine", None), "template_loaders", None)
+            if not loader:
+                continue
+            for ldr in loader:
+                if hasattr(ldr, "reset"):
+                    ldr.reset()
+    except Exception:
+        pass
+
+
+def _append_restart_log(line: str):
+    try:
+        c = UpdateSettings.get_solo()
+        c.last_log = f"{c.last_log}\n{line}"[-4000:]
+        c.save(update_fields=["last_log"])
+    except Exception:
+        pass
+
+
+def restart_server_or_container(delay_seconds: float = 1.5):
     """Gracefully restart web container or Gunicorn master so newly installed
     kits, settings, and code changes take full effect."""
     import signal
     import threading
     import time
 
+    _clear_template_caches()
+    is_docker = (
+        Path("/.dockerenv").exists()
+        or Path("/opt/ds-pkg").exists()
+        or bool(os.environ.get("RUNNING_IN_DOCKER"))
+    )
+    pid = os.getpid()
+    ppid = os.getppid()
+    uid = getattr(os, "getuid", lambda: -1)()
+    euid = getattr(os, "geteuid", lambda: -1)()
+    pid1_cmd = ""
+    try:
+        raw1 = Path("/proc/1/cmdline").read_bytes()
+        pid1_cmd = raw1.replace(b"\x00", b" ").decode("utf-8", errors="ignore").strip()[:120]
+    except Exception:
+        pass
+    _append_restart_log(
+        f"Restart-Protokoll: is_docker={is_docker}, pid={pid}, ppid={ppid}, uid={uid}, euid={euid}, pid1='{pid1_cmd}'"
+    )
+
     def _do_restart():
         time.sleep(delay_seconds)
-        is_docker = (
-            Path("/.dockerenv").exists()
-            or Path("/opt/ds-pkg").exists()
-            or bool(os.environ.get("RUNNING_IN_DOCKER"))
-        )
         if is_docker:
-            # In Docker (restart: unless-stopped), terminate Gunicorn master (ppid if > 1,
-            # e.g. when sh is PID 1) AND signal PID 1 directly so the container exits and
-            # Docker restarts it cleanly (fresh Gunicorn master + WhiteNoise + templates).
-            ppid = os.getppid()
             if ppid > 1:
                 try:
+                    _append_restart_log(f"Restart-Signal: SIGTERM -> ppid={ppid}")
                     if hasattr(signal, "SIGTERM"):
                         os.kill(ppid, signal.SIGTERM)
                     time.sleep(1.5)
                     if hasattr(signal, "SIGKILL"):
                         os.kill(ppid, signal.SIGKILL)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _append_restart_log(f"Restart-Fehler ppid={ppid}: {exc}")
             try:
+                _append_restart_log("Restart-Signal: SIGTERM -> pid=1")
                 if hasattr(signal, "SIGTERM"):
                     os.kill(1, signal.SIGTERM)
                 time.sleep(1.0)
                 if hasattr(signal, "SIGKILL"):
                     os.kill(1, signal.SIGKILL)
-            except Exception:
-                pass
-            os._exit(0)
-        ppid = os.getppid()
+            except Exception as exc:
+                _append_restart_log(f"Restart-Fehler pid=1: {exc}")
+            if "test" not in sys.argv and not os.environ.get("PYTEST_CURRENT_TEST"):
+                os._exit(0)
+            return
         if ppid >= 1 and hasattr(signal, "SIGHUP"):
             try:
+                _append_restart_log(f"Restart-Signal: SIGHUP -> ppid={ppid}")
                 os.kill(ppid, signal.SIGHUP)
-            except Exception:
-                pass
+            except Exception as exc:
+                _append_restart_log(f"Restart-Fehler SIGHUP ppid={ppid}: {exc}")
 
     t = threading.Thread(target=_do_restart, daemon=True)
     t.start()
