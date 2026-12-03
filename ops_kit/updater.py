@@ -844,6 +844,19 @@ def apply_nas_updates(cfg: UpdateSettings | None = None, reload_gunicorn: bool =
                 call_command("collectstatic", clear=True, interactive=False, stdout=buf)
     else:
         _update_progress(cfg, "▶ [2/4] Keine Kit-Updates nötig (alle Baukasten-Kits aktuell).")
+    if not is_desktop_frozen() and importlib.util.find_spec("PIL") is None:
+        pil_cmd = [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--root-user-action=ignore"]
+        target_dir = get_kit_target_dir()
+        if target_dir:
+            pil_cmd.extend(["--target", target_dir])
+        pil_cmd.append("Pillow>=10.0")
+        try:
+            pproc = subprocess.run(pil_cmd, check=True, stdin=subprocess.DEVNULL, timeout=180, capture_output=True, text=True)
+            buf.write("Pillow (PIL) nachinstalliert.\n")
+            if pproc.stdout:
+                buf.write(pproc.stdout + "\n")
+        except Exception as exc:
+            buf.write(f"Pillow-Hinweis: {exc}\n")
     out = buf.getvalue()
 
     _update_progress(cfg, "▶ [3/4] Führe Datenbank-Migrationen & Asset-Sammlung aus...")
