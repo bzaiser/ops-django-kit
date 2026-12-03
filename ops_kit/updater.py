@@ -313,18 +313,28 @@ def restart_server_or_container(delay_seconds: float = 1.0):
             or bool(os.environ.get("RUNNING_IN_DOCKER"))
         )
         if is_docker:
-            # In Docker (restart: unless-stopped), signal PID 1 directly with SIGTERM/SIGKILL
-            # so the container restarts cleanly (fresh Gunicorn master + WhiteNoise static cache).
-            # Sending SIGHUP first would kill the worker thread before SIGTERM is reached.
+            # In Docker (restart: unless-stopped), terminate Gunicorn master (ppid if > 1,
+            # e.g. when sh is PID 1) AND signal PID 1 directly so the container exits and
+            # Docker restarts it cleanly (fresh Gunicorn master + WhiteNoise + templates).
+            ppid = os.getppid()
+            if ppid > 1:
+                try:
+                    if hasattr(signal, "SIGTERM"):
+                        os.kill(ppid, signal.SIGTERM)
+                    time.sleep(1.5)
+                    if hasattr(signal, "SIGKILL"):
+                        os.kill(ppid, signal.SIGKILL)
+                except Exception:
+                    pass
             try:
                 if hasattr(signal, "SIGTERM"):
                     os.kill(1, signal.SIGTERM)
-                time.sleep(1.5)
+                time.sleep(1.0)
                 if hasattr(signal, "SIGKILL"):
                     os.kill(1, signal.SIGKILL)
             except Exception:
                 pass
-            return
+            os._exit(0)
         ppid = os.getppid()
         if ppid >= 1 and hasattr(signal, "SIGHUP"):
             try:
