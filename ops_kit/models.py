@@ -26,8 +26,12 @@ class AuditLog(models.Model):
 def log_audit(user, action: str, target: str = "", details: str = "", request=None):
     ip = ""
     if request is not None:
-        xff = request.META.get("HTTP_X_FORWARDED_FOR", "")
-        ip = (xff.split(",")[0].strip() if xff else request.META.get("REMOTE_ADDR", ""))[:45]
+        try:
+            from .security_monitor import get_client_ip
+            ip = get_client_ip(request)
+        except Exception:
+            xff = request.META.get("HTTP_X_FORWARDED_FOR", "")
+            ip = (xff.split(",")[-1].strip() if xff else request.META.get("REMOTE_ADDR", ""))[:45]
     return AuditLog.objects.create(
         user=user if getattr(user, "is_authenticated", False) else None,
         action=action[:80],
