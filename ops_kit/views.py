@@ -56,8 +56,21 @@ def healthz_view(request):
 
 @staff_member_required
 def audit_log_view(request):
-    logs = AuditLog.objects.select_related("user")[:200]
-    return render(request, "ops_kit/audit_log.html", {"logs": logs})
+    flt = (request.GET.get("filter") or "").strip().lower()
+    qs = AuditLog.objects.select_related("user")
+    if flt == "security":
+        qs = qs.filter(action__startswith="SECURITY_")
+    elif flt == "ops":
+        qs = qs.exclude(action__startswith="SECURITY_")
+    else:
+        flt = ""
+    logs = qs[:200]
+    sec_count = AuditLog.objects.filter(action__startswith="SECURITY_").count()
+    return render(request, "ops_kit/audit_log.html", {
+        "logs": logs,
+        "active_filter": flt,
+        "sec_count": sec_count,
+    })
 
 
 _UPDATE_THREAD = None

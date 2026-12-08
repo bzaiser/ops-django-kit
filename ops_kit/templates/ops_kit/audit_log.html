@@ -5,9 +5,16 @@
 {% block page_title %}<i class="bi bi-shield-check me-2"></i>{% trans "Audit-Log" %}{% endblock %}
 {% block page_subtitle %}{% trans "Letzte 200 System- und Benutzeraktionen" %}{% endblock %}
 {% block page_actions %}
-<a href="{% url 'ops_kit:updates' %}" class="btn btn-sm btn-outline-primary rounded-pill px-3">
-    <i class="bi bi-cloud-download me-1"></i> {% trans "Auto-Updates" %}
-</a>
+<div class="d-flex flex-wrap align-items-center gap-1">
+    <a href="{% url 'ops_kit:audit_log' %}" class="btn btn-sm {% if not active_filter %}btn-primary{% else %}btn-outline-secondary{% endif %} rounded-pill px-3">{% trans "Alle" %}</a>
+    <a href="{% url 'ops_kit:audit_log' %}?filter=security" class="btn btn-sm {% if active_filter == 'security' %}btn-danger{% else %}btn-outline-danger{% endif %} rounded-pill px-3">
+        <i class="bi bi-shield-exclamation me-1"></i>{% trans "Sicherheit" %}{% if sec_count %} <span class="badge bg-white text-danger ms-1">{{ sec_count }}</span>{% endif %}
+    </a>
+    <a href="{% url 'ops_kit:audit_log' %}?filter=ops" class="btn btn-sm {% if active_filter == 'ops' %}btn-primary{% else %}btn-outline-secondary{% endif %} rounded-pill px-3">{% trans "Updates &amp; Backups" %}</a>
+    <a href="{% url 'ops_kit:updates' %}" class="btn btn-sm btn-outline-primary rounded-pill px-3 ms-1">
+        <i class="bi bi-cloud-download me-1"></i> {% trans "Auto-Updates" %}
+    </a>
+</div>
 {% endblock %}
 
 {% block table_head %}
@@ -15,7 +22,7 @@
     <th>{% trans "Zeit" %}</th>
     <th>{% trans "Benutzer" %}</th>
     <th>{% trans "Aktion" %}</th>
-    <th>{% trans "Ziel" %}</th>
+    <th>{% trans "Ziel / Details" %}</th>
     <th>{% trans "IP" %}</th>
 </tr>
 {% endblock %}
@@ -23,10 +30,21 @@
 {% block table_body %}
 {% for log in logs %}
 <tr>
-    <td class="small text-muted">{{ log.created_at|date:"Y-m-d H:i:s" }}</td>
+    <td class="small text-muted text-nowrap">{{ log.created_at|date:"Y-m-d H:i:s" }}</td>
     <td>{{ log.user.username|default:"System" }}</td>
-    <td><span class="badge bg-primary">{{ log.action }}</span></td>
-    <td>{{ log.target|default:"—" }}</td>
+    <td>
+        {% if log.action == 'SECURITY_LOGIN_BRUTEFORCE' or log.action == 'SECURITY_PRIVILEGE_ESCALATION' %}
+        <span class="badge text-bg-danger">{{ log.action }}</span>
+        {% elif log.action|slice:":9" == 'SECURITY_' %}
+        <span class="badge text-bg-warning">{{ log.action }}</span>
+        {% else %}
+        <span class="badge bg-primary">{{ log.action }}</span>
+        {% endif %}
+    </td>
+    <td>
+        <div class="fw-semibold small">{{ log.target|default:"—" }}</div>
+        {% if log.details %}<div class="small text-muted text-truncate" style="max-width: 420px;" title="{{ log.details }}">{{ log.details }}</div>{% endif %}
+    </td>
     <td class="small font-monospace">{{ log.ip_address|default:"—" }}</td>
 </tr>
 {% empty %}

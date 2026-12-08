@@ -97,36 +97,127 @@ def get_system_health() -> dict:
         backup_ok = backup_age_days <= 7
 
     allowed_hosts = list(getattr(settings, "ALLOWED_HOSTS", []) or [])
+    csrf_origins = list(getattr(settings, "CSRF_TRUSTED_ORIGINS", []) or [])
     email_host = (getattr(settings, "EMAIL_HOST", "") or "").strip()
     debug_off = not bool(getattr(settings, "DEBUG", False))
-    cookies_secure = bool(
-        getattr(settings, "SESSION_COOKIE_SECURE", False)
-        and getattr(settings, "CSRF_COOKIE_SECURE", False)
+
+    secret_key = str(getattr(settings, "SECRET_KEY", "") or "")
+    secret_ok = (
+        len(secret_key) >= 32
+        and secret_key != "dev-insecure-key"
+        and not secret_key.startswith("django-insecure-")
     )
 
+    proxy_ssl = getattr(settings, "SECURE_PROXY_SSL_HEADER", None)
+    use_xfh = bool(getattr(settings, "USE_X_FORWARDED_HOST", False))
+    proxy_ok = (
+        isinstance(proxy_ssl, (tuple, list))
+        and len(proxy_ssl) == 2
+        and str(proxy_ssl[0]) == "HTTP_X_FORWARDED_PROTO"
+        and str(proxy_ssl[1]).lower() == "https"
+        and use_xfh
+    )
+
+    csrf_https_origins = [o for o in csrf_origins if str(o).startswith("https://")]
+    csrf_origins_ok = bool(csrf_https_origins) if debug_off else True
+
+    sess_sec = bool(getattr(settings, "SESSION_COOKIE_SECURE", False))
+    csrf_sec = bool(getattr(settings, "CSRF_COOKIE_SECURE", False))
+    sess_http = bool(getattr(settings, "SESSION_COOKIE_HTTPONLY", True))
+    samesite = str(getattr(settings, "SESSION_COOKIE_SAMESITE", "") or "")
+    cookies_secure = sess_sec and csrf_sec and sess_http and samesite in ("Lax", "Strict")
+
+    nosniff = bool(getattr(settings, "SECURE_CONTENT_TYPE_NOSNIFF", True))
+    xfo = str(getattr(settings, "X_FRAME_OPTIONS", "") or "").upper()
+    ref_pol = str(getattr(settings, "SECURE_REFERRER_POLICY", "") or "")
+    hsts_sec = int(getattr(settings, "SECURE_HSTS_SECONDS", 0) or 0)
+    headers_ok = nosniff and xfo in ("DENY", "SAMEORIGIN") and bool(ref_pol)
+
+    max_data = getattr(settings, "DATA_UPLOAD_MAX_MEMORY_SIZE", None)
+    max_file = getattr(settings, "FILE_UPLOAD_MAX_MEMORY_SIZE", None)
+    upload_limit_ok = (
+        isinstance(max_data, int)
+        and 0 < max_data <= 25 * 1024 * 1024
+        and isinstance(max_file, int)
+        and 0 < max_file <= 25 * 1024 * 1024
+    )
+    upload_detail = (
+        f"Request max. {round(max_data / (1024 * 1024), 1)} MB · Datei-RAM max. {round(max_file / (1024 * 1024), 1)} MB"
+        if isinstance(max_data, int) and isinstance(max_file, int)
+        else "Unbegrenzt oder nicht gesetzt (DoS-Schutz empfohlen)"
+    )
+
+    is_non_root = None
+    uid_val = None
+    if hasattr(os, "geteuid"):
+        try:
+            uid_val = os.geteuid()
+            is_non_root = uid_val != 0
+        except OSError:
+            pass
+
     checks = [
+        {
+            "key": "secret_key",
+            "label": "SECRET_KEY stark",
+            "ok": secret_ok,
+            "level": "ok" if secret_ok else "warning",
+            "detail": f"Gesetzt ({len(secret_key)} Zeichen)" if secret_ok else "Unsicherer Standard- oder Kurz-Key (DJANGO_SECRET_KEY in .env setzen)",
+        },
         {
             "key": "debug",
             "label": "DEBUG=False (Produktivmodus)",
             "ok": debug_off,
+            "level": "ok" if debug_off else "warning",
             "detail": "Aktiv" if debug_off else "DEBUG=True aktiv (im Produktivbetrieb deaktivieren)",
-        },
-        {
-            "key": "cookies",
-            "label": "HTTPS-Cookies (Session & CSRF)",
-            "ok": cookies_secure,
-            "detail": "Aktiv" if cookies_secure else "Nur über HTTPS im Produktivbetrieb aktiv",
         },
         {
             "key": "hosts",
             "label": "ALLOWED_HOSTS eingeschränkt",
             "ok": bool(allowed_hosts) and "*" not in allowed_hosts,
+            "level": "ok" if (bool(allowed_hosts) and "*" not in allowed_hosts) else "warning",
             "detail": ", ".join(allowed_hosts[:4]) if allowed_hosts else "Nicht gesetzt",
+        },
+        {
+            "key": "proxy",
+            "label": "Reverse-Proxy & HTTPS",
+            "ok": proxy_ok,
+            "level": "ok" if proxy_ok else "warning",
+            "detail": "SECURE_PROXY_SSL_HEADER + USE_X_FORWARDED_HOST aktiv" if proxy_ok else "Für Caddy/Nginx/Traefik SECURE_PROXY_SSL_HEADER & USE_X_FORWARDED_HOST=True setzen",
+        },
+        {
+            "key": "csrf_origins",
+            "label": "CSRF_TRUSTED_ORIGINS",
+            "ok": csrf_origins_ok,
+            "level": "ok" if csrf_origins_ok else "warning",
+            "detail": ", ".join(csrf_https_origins[:3]) if csrf_https_origins else ("Im Dev-Modus optional" if not debug_off else "Keine https://-Origin in CSRF_TRUSTED_ORIGINS gesetzt"),
+        },
+        {
+            "key": "cookies",
+            "label": "Cookie-Härtung (Secure/HttpOnly)",
+            "ok": cookies_secure,
+            "level": "ok" if cookies_secure else "warning",
+            "detail": f"Secure={sess_sec and csrf_sec}, HttpOnly={sess_http}, SameSite={samesite or '—'}",
+        },
+        {
+            "key": "headers",
+            "label": "Security-Header",
+            "ok": headers_ok,
+            "level": "ok" if headers_ok else "warning",
+            "detail": f"nosniff={nosniff}, X-Frame={xfo or '—'}, Referrer={ref_pol or '—'}" + (f", HSTS={hsts_sec}s" if hsts_sec else " (HSTS ggf. am Reverse-Proxy)"),
+        },
+        {
+            "key": "upload_limit",
+            "label": "Upload-Limit (DoS-Schutz)",
+            "ok": upload_limit_ok,
+            "level": "ok" if upload_limit_ok else "warning",
+            "detail": upload_detail,
         },
         {
             "key": "backup",
             "label": "Backup-Aktualität (≤ 7 Tage)",
             "ok": backup_ok,
+            "level": "ok" if backup_ok else "warning",
             "detail": (
                 f"Vor {backup_age_days} Tag(en)" if backup_age_days is not None else "Noch kein Backup erstellt"
             ),
@@ -135,9 +226,18 @@ def get_system_health() -> dict:
             "key": "smtp",
             "label": "E-Mail-Server (SMTP)",
             "ok": bool(email_host),
+            "level": "ok" if bool(email_host) else "warning",
             "detail": email_host or "Kein EMAIL_HOST konfiguriert",
         },
     ]
+    if is_non_root is not None:
+        checks.append({
+            "key": "non_root",
+            "label": f"Non-Root (UID {uid_val})" if is_non_root else "Container läuft als root (NAS)",
+            "ok": is_non_root,
+            "level": "ok" if is_non_root else "info",
+            "detail": "Container läuft ohne Root-Rechte (optimal für vServer)" if is_non_root else "Auf Synology-NAS normal; auf vServer Non-Root-User (appuser) empfohlen",
+        })
 
     load_avg = None
     if hasattr(os, "getloadavg"):

@@ -8,6 +8,11 @@ class OpsKitConfig(AppConfig):
 
     def ready(self):
         try:
+            from .security_monitor import connect_security_signals
+            connect_security_signals()
+        except Exception:
+            pass
+        try:
             from notify_kit.registry import register_notification_topic
         except Exception:
             return
@@ -24,6 +29,14 @@ class OpsKitConfig(AppConfig):
             label="Update fehlgeschlagen",
             description="Informiert Administratoren über Fehler bei der Update-Prüfung oder Installation.",
             icon="bi-exclamation-triangle",
+            default_enabled=True,
+            staff_only=True,
+        )
+        register_notification_topic(
+            key="ops.security_alert",
+            label="Sicherheits- & Aktivitätswarnungen",
+            description="Informiert Administratoren über Brute-Force-Logins, neue Admin-IPs, Rechte-Änderungen oder Scanner-Spikes.",
+            icon="bi-shield-exclamation",
             default_enabled=True,
             staff_only=True,
         )

@@ -490,9 +490,12 @@ document.addEventListener('DOMContentLoaded', function () {
                 chWrap.innerHTML = '';
                 (d.checks || []).forEach(function (c) {
                     var sp = document.createElement('span');
-                    sp.className = 'badge rounded-pill ' + (c.ok ? 'text-bg-success' : 'text-bg-warning');
+                    var lvl = c.level || (c.ok ? 'ok' : 'warning');
+                    var cls = lvl === 'ok' ? 'text-bg-success' : (lvl === 'info' ? 'text-bg-secondary' : 'text-bg-warning');
+                    var pfx = lvl === 'ok' ? '✓ ' : (lvl === 'info' ? 'i ' : '! ');
+                    sp.className = 'badge rounded-pill ' + cls;
                     sp.title = c.detail || '';
-                    sp.textContent = (c.ok ? '✓ ' : '! ') + c.label;
+                    sp.textContent = pfx + c.label;
                     chWrap.appendChild(sp);
                 });
 
