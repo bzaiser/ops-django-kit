@@ -53,11 +53,13 @@ class Command(BaseCommand):
             if not remote_sha and not force and not pkg_missing_in_target and local_sha:
                 unresolved_keys.append(key)
                 self.stdout.write(self.style.WARNING(f"  ⚠ {key}: Remote-Commit nicht ermittelbar (GitHub/Netzwerk) — Stand lokal: {local_sha}"))
+                self.stdout.flush()
                 continue
 
             needs_install = force or pkg_missing_in_target or (not local_sha) or (bool(remote_sha) and remote_sha != local_sha)
             if not needs_install:
                 self.stdout.write(f"  ✓ {key}: aktuell ({local_sha})")
+                self.stdout.flush()
                 continue
 
             reason = (
@@ -70,6 +72,7 @@ class Command(BaseCommand):
                 )
             )
             self.stdout.write(f"  ↓ {key} ({reason})...")
+            self.stdout.flush()
             zip_url = f"https://github.com/{repo}/archive/refs/heads/main.zip"
             cmd = [
                 sys.executable,
