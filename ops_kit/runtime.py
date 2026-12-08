@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import os
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 KIT_URL_ROUTES: dict[str, tuple[str, str]] = {
     "domain_kit": ("domain/", "domain_kit.urls"),
@@ -184,8 +187,13 @@ def get_runtime_urlpatterns(base_dir, existing_patterns=None) -> list:
     return extra
 
 
-def get_kit_target_dir() -> str:
-    """Return the single persistent target directory for kit packages (usually /opt/ds-pkg)."""
+def get_kit_target_status() -> tuple[str, str]:
+    """Return (writable_target_dir, error_reason).
+
+    If an explicit target directory (DESIGN_STUDIO_TARGET / PYTHONPATH / /opt/ds-pkg)
+    exists on disk but is NOT writable by the current UID, report the permission issue
+    instead of silently falling back to site-packages while PYTHONPATH shadows it.
+    """
     env_target = (os.environ.get("DESIGN_STUDIO_TARGET") or "").strip()
     candidates = []
     if env_target:
@@ -197,10 +205,22 @@ def get_kit_target_dir() -> str:
     if "/opt/ds-pkg" not in candidates:
         candidates.append("/opt/ds-pkg")
 
+    unwritable = []
     for cand in candidates:
-        if os.path.isdir(cand) and os.access(cand, os.W_OK):
-            return cand
-    return ""
+        if os.path.isdir(cand):
+            if os.access(cand, os.W_OK):
+                return cand, ""
+            unwritable.append(cand)
+    if unwritable:
+        uid = os.getuid() if hasattr(os, "getuid") else "?"
+        return "", f"Zielverzeichnis nicht beschreibbar für UID {uid}: {', '.join(unwritable)}"
+    return "", ""
+
+
+def get_kit_target_dir() -> str:
+    """Return the single persistent target directory for kit packages (usually /opt/ds-pkg)."""
+    target, _err = get_kit_target_status()
+    return target
 
 
 def get_kit_commits_file(base_dir=None) -> Path:
@@ -223,15 +243,17 @@ def read_kit_commits(base_dir=None) -> dict[str, str]:
         return {}
 
 
-def write_kit_commits(commits: dict[str, str], base_dir=None) -> None:
+def write_kit_commits(commits: dict[str, str], base_dir=None) -> bool:
     path = get_kit_commits_file(base_dir)
     try:
         merged = read_kit_commits(base_dir)
         merged.update({str(k): str(v) for k, v in (commits or {}).items() if v})
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(merged, indent=2, sort_keys=True), encoding="utf-8")
-    except Exception:
-        pass
+        return True
+    except Exception as exc:
+        logger.warning("Konnte Kit-Commits nicht nach %s schreiben: %s", path, exc)
+        return False
 
 
 def remove_kit_commit(kit_key: str, base_dir=None) -> None:

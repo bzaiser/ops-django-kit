@@ -59,7 +59,7 @@ def get_local_app_commit() -> str:
     if (base_dir / ".git").exists():
         try:
             proc = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
+                ["git", "-c", "safe.directory=*", "rev-parse", "HEAD"],
                 cwd=str(base_dir),
                 capture_output=True,
                 text=True,
@@ -97,15 +97,17 @@ def _default_fetch_json(url: str, timeout: int = 4) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _fetch_remote_head_sha(repo: str, timeout: int = 5) -> str:
-    """Read main HEAD SHA via `git ls-remote` with GitHub REST API fallback when `git` is absent."""
+def _fetch_remote_head_sha(repo: str, timeout: int = 8) -> str:
+    """Read main HEAD SHA via `git ls-remote` (no API rate limit) with GitHub REST API fallback."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
         proc = subprocess.run(
-            ["git", "ls-remote", f"https://github.com/{repo}.git", "refs/heads/main"],
+            ["git", "-c", "safe.directory=*", "ls-remote", f"https://github.com/{repo}.git", "refs/heads/main"],
             capture_output=True,
             text=True,
             timeout=timeout,
             check=True,
+            env=env,
         )
         line = (proc.stdout or "").strip().splitlines()
         if line:
@@ -632,17 +634,19 @@ def check_github_updates(cfg: UpdateSettings | None = None, force: bool = False,
                 remote_sha = _fetch_remote_head_sha(repo)
             local_sha = str(known.get(key) or "")[:12]
             if not local_sha and remote_sha:
-                # Erster Baseline-Scan: aktuellen Stand merken, wenn noch nichts hinterlegt ist
-                known[key] = remote_sha
-                local_sha = remote_sha
-            update_avail = bool(remote_sha and local_sha and remote_sha != local_sha)
+                # Unbekannter lokaler Stand (z. B. frisches Volume / älteres Image): nicht blind als aktuell markieren!
+                update_avail = True
+                if not commit_msg:
+                    commit_msg = "Lokaler Stand unbekannt — Sync empfohlen"
+            else:
+                update_avail = bool(remote_sha and local_sha and remote_sha != local_sha)
             if update_avail:
                 has_updates = True
             items.append({
                 "key": key,
                 "repo": repo,
                 "kind": "kit",
-                "local": local_sha,
+                "local": local_sha or "unbekannt",
                 "remote": remote_sha,
                 "message": commit_msg,
                 "full_message": full_msg,
@@ -839,9 +843,9 @@ def apply_nas_updates(cfg: UpdateSettings | None = None, reload_gunicorn: bool =
             gh_token = (os.environ.get("OPS_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
             app_repo_slug = (app_item.get("repo") or "").strip().strip("/")
             pull_cmd = (
-                ["git", "pull", "--ff-only", f"https://x-access-token:{gh_token}@github.com/{app_repo_slug}.git", "main"]
+                ["git", "-c", "safe.directory=*", "pull", "--ff-only", f"https://x-access-token:{gh_token}@github.com/{app_repo_slug}.git", "main"]
                 if (gh_token and app_repo_slug and "/" in app_repo_slug)
-                else ["git", "pull", "--ff-only"]
+                else ["git", "-c", "safe.directory=*", "pull", "--ff-only"]
             )
             gproc = subprocess.run(pull_cmd, cwd=str(base_dir), capture_output=True, text=True, timeout=60)
             gout = (gproc.stdout or "") + ("\n" + gproc.stderr if gproc.stderr else "")
@@ -922,12 +926,17 @@ def apply_nas_updates(cfg: UpdateSettings | None = None, reload_gunicorn: bool =
             out += f"\n{mig_cmd[2]} Hinweis: {exc}"
 
     known = dict(cfg.installed_commits_json or {})
+    updated_kit_commits: dict[str, str] = {}
+    pip_outdated_set = set(pip_outdated)
     for item in items:
-        if item.get("remote"):
-            known[item["key"]] = item["remote"]
+        k = item.get("key")
+        if item.get("kind") == "kit" and k in pip_outdated_set and item.get("remote"):
+            known[k] = item["remote"]
+            updated_kit_commits[k] = item["remote"]
             item["local"] = item["remote"]
             item["update_available"] = False
-    write_kit_commits({k: v for k, v in known.items() if k in KIT_GITHUB_REPOS}, base_dir)
+    if updated_kit_commits:
+        write_kit_commits(updated_kit_commits, base_dir)
 
     _update_progress(cfg, "▶ [4/4] Updates erfolgreich eingespielt! Starte Server neu...")
     cfg = UpdateSettings.get_solo()
