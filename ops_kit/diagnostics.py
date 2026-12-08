@@ -233,10 +233,14 @@ def get_system_health() -> dict:
     if is_non_root is not None:
         checks.append({
             "key": "non_root",
-            "label": f"Non-Root (UID {uid_val})" if is_non_root else "Container läuft als root (NAS)",
+            "label": f"Non-Root (UID {uid_val})" if is_non_root else "Container läuft als root",
             "ok": is_non_root,
             "level": "ok" if is_non_root else "info",
-            "detail": "Container läuft ohne Root-Rechte (optimal für vServer)" if is_non_root else "Auf Synology-NAS normal; auf vServer Non-Root-User (appuser) empfohlen",
+            "detail": (
+                "Container läuft ohne Root-Rechte (optimal für vServer)"
+                if is_non_root
+                else "Läuft mit UID 0 (auf NAS üblich; auf vServer Non-Root via user: 1000:1000 empfohlen)"
+            ),
         })
 
     load_avg = None
