@@ -855,6 +855,8 @@ def apply_nas_updates(cfg: UpdateSettings | None = None, reload_gunicorn: bool =
             gout = (gproc.stdout or "") + ("\n" + gproc.stderr if gproc.stderr else "")
             if gh_token:
                 gout = gout.replace(gh_token, "***")
+            if gproc.returncode != 0 and ("permission denied" in gout.lower() or "insufficient permission" in gout.lower()):
+                gout += "\nHinweis: Dateirechte im Container gehören noch root — bitte einmalig ./docker/update-fast.sh auf dem Server ausführen."
             buf.write(f"App Update (git pull):\n{gout}\n")
             local_head = get_local_app_commit()
             if local_head:
