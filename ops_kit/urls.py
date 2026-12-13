@@ -16,5 +16,7 @@ urlpatterns = [
     path("backups/cleanup/run/", views.cleanup_run_view, name="cleanup_run"),
     path("diagnostics/json/", views.diagnostics_json_view, name="diagnostics_json"),
     path("diagnostics/test-email/", views.diagnostics_test_email_view, name="diagnostics_test_email"),
+    path("logs/json/", views.logs_json_view, name="logs_json"),
+    path("logs/action/", views.logs_action_view, name="logs_action"),
     path("status.json", views.status_json_view, name="status_json"),
 ]

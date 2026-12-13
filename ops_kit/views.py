@@ -343,6 +343,7 @@ def get_backups_context() -> dict:
         "has_external_mount": has_external_mount,
         "is_same_volume": is_same_volume_as_app(resolved_dir),
         "backups": list_backups(cfg.backup_path),
+        "ops_unread_log_errors": _get_unread_log_errors(cfg),
     }
 
 
@@ -548,3 +549,104 @@ def diagnostics_test_email_view(request):
         request=request,
     )
     return JsonResponse({"ok": ok, "message": msg}, status=200 if ok else 400)
+
+
+def _classify_log_level(action: str) -> str:
+    act = (action or "").upper()
+    if act in ("LOG_CRITICAL",) or "CRITICAL" in act:
+        return "CRITICAL"
+    if act in ("LOG_ERROR", "SECURITY_BRUTE_FORCE") or act.endswith("_ERROR") or act.endswith("_FAILED"):
+        return "ERROR"
+    if act == "LOG_WARNING" or act.startswith("SECURITY_"):
+        return "WARNING"
+    return "INFO"
+
+
+def _get_logs_read_at(cfg: UpdateSettings):
+    from django.utils.dateparse import parse_datetime
+
+    raw = (cfg.last_result_json or {}).get("logs_read_at") if isinstance(cfg.last_result_json, dict) else None
+    if not raw:
+        return None
+    dt = parse_datetime(str(raw))
+    if dt and timezone.is_naive(dt):
+        dt = timezone.make_aware(dt)
+    return dt
+
+
+def _get_unread_log_errors(cfg: UpdateSettings | None = None) -> int:
+    try:
+        cfg = cfg or UpdateSettings.get_solo()
+        read_at = _get_logs_read_at(cfg)
+        qs = AuditLog.objects.filter(
+            action__in=("LOG_ERROR", "LOG_CRITICAL", "SECURITY_BRUTE_FORCE")
+        )
+        if read_at:
+            qs = qs.filter(created_at__gt=read_at)
+        return qs.count()
+    except Exception:
+        return 0
+
+
+def logs_json_view(request):
+    if not request.user.is_authenticated or not request.user.is_staff:
+        return JsonResponse({"ok": False, "error": "Nur für Administratoren."}, status=403)
+    level_flt = (request.GET.get("level") or "all").strip().lower()
+    cfg = UpdateSettings.get_solo()
+    read_at = _get_logs_read_at(cfg)
+    entries = []
+    counts = {"all": 0, "warning": 0, "error": 0}
+    for row in AuditLog.objects.select_related("user").order_by("-created_at")[:200]:
+        lvl = _classify_log_level(row.action)
+        counts["all"] += 1
+        if lvl == "WARNING":
+            counts["warning"] += 1
+        elif lvl in ("ERROR", "CRITICAL"):
+            counts["error"] += 1
+        if level_flt == "warning" and lvl != "WARNING":
+            continue
+        if level_flt == "error" and lvl not in ("ERROR", "CRITICAL"):
+            continue
+        entries.append({
+            "id": row.id,
+            "level": lvl,
+            "action": row.action,
+            "target": row.target,
+            "details": row.details,
+            "user": row.user.username if row.user else "System",
+            "created_at": timezone.localtime(row.created_at).strftime("%d.%m.%Y %H:%M:%S"),
+            "is_unread": bool(lvl in ("ERROR", "CRITICAL") and (not read_at or row.created_at > read_at)),
+        })
+    return JsonResponse({
+        "ok": True,
+        "entries": entries[:150],
+        "counts": counts,
+        "unread_errors": _get_unread_log_errors(cfg),
+    })
+
+
+@require_POST
+def logs_action_view(request):
+    if not request.user.is_authenticated or not request.user.is_staff:
+        return JsonResponse({"ok": False, "error": "Nur für Administratoren."}, status=403)
+    import json
+
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}") if request.content_type == "application/json" else {}
+    except Exception:
+        payload = {}
+    act = (payload.get("action") or request.POST.get("action") or "").strip()
+    cfg = UpdateSettings.get_solo()
+    res_json = dict(cfg.last_result_json) if isinstance(cfg.last_result_json, dict) else {}
+    if act == "clear":
+        AuditLog.objects.filter(action__startswith="LOG_").delete()
+        res_json["logs_read_at"] = timezone.now().isoformat()
+        cfg.last_result_json = res_json
+        cfg.save(update_fields=["last_result_json"])
+    elif act == "mark_read":
+        res_json["logs_read_at"] = timezone.now().isoformat()
+        cfg.last_result_json = res_json
+        cfg.save(update_fields=["last_result_json"])
+    else:
+        return JsonResponse({"ok": False, "error": "Unbekannte Aktion."}, status=400)
+    return JsonResponse({"ok": True, "unread_errors": _get_unread_log_errors(cfg)})
