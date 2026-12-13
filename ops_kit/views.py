@@ -563,16 +563,24 @@ def _classify_log_level(action: str) -> str:
     return "INFO"
 
 
-def _get_logs_read_at(cfg: UpdateSettings):
+def _get_logs_ts(cfg: UpdateSettings, key: str):
     from django.utils.dateparse import parse_datetime
 
-    raw = (cfg.last_result_json or {}).get("logs_read_at") if isinstance(cfg.last_result_json, dict) else None
+    raw = (cfg.last_result_json or {}).get(key) if isinstance(cfg.last_result_json, dict) else None
     if not raw:
         return None
     dt = parse_datetime(str(raw))
     if dt and timezone.is_naive(dt):
         dt = timezone.make_aware(dt)
     return dt
+
+
+def _get_logs_read_at(cfg: UpdateSettings):
+    return _get_logs_ts(cfg, "logs_read_at")
+
+
+def _get_logs_cleared_at(cfg: UpdateSettings):
+    return _get_logs_ts(cfg, "logs_cleared_at")
 
 
 def _get_unread_log_errors(cfg: UpdateSettings | None = None) -> int:
@@ -595,9 +603,13 @@ def logs_json_view(request):
     level_flt = (request.GET.get("level") or "all").strip().lower()
     cfg = UpdateSettings.get_solo()
     read_at = _get_logs_read_at(cfg)
+    cleared_at = _get_logs_cleared_at(cfg)
     entries = []
     counts = {"all": 0, "warning": 0, "error": 0}
-    for row in AuditLog.objects.select_related("user").order_by("-created_at")[:200]:
+    log_qs = AuditLog.objects.select_related("user")
+    if cleared_at:
+        log_qs = log_qs.filter(created_at__gt=cleared_at)
+    for row in log_qs.order_by("-created_at")[:200]:
         lvl = _classify_log_level(row.action)
         counts["all"] += 1
         if lvl == "WARNING":
@@ -641,7 +653,9 @@ def logs_action_view(request):
     res_json = dict(cfg.last_result_json) if isinstance(cfg.last_result_json, dict) else {}
     if act == "clear":
         AuditLog.objects.filter(action__startswith="LOG_").delete()
-        res_json["logs_read_at"] = timezone.now().isoformat()
+        now_iso = timezone.now().isoformat()
+        res_json["logs_cleared_at"] = now_iso
+        res_json["logs_read_at"] = now_iso
         cfg.last_result_json = res_json
         cfg.save(update_fields=["last_result_json"])
     elif act == "mark_read":

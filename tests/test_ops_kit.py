@@ -463,6 +463,8 @@ class OpsKitTests(TestCase):
         r_clr = self.client.post("/ops/logs/action/", data=json.dumps({"action": "clear"}), content_type="application/json")
         self.assertEqual(r_clr.status_code, 200)
         self.assertEqual(AuditLog.objects.filter(action__startswith="LOG_").count(), 0)
+        r_after = self.client.get("/ops/logs/json/?level=all")
+        self.assertEqual(len(r_after.json()["entries"]), 0)
 
     def test_no_missing_migrations(self):
         call_command("makemigrations", "ops_kit", "--check", "--dry-run", verbosity=0)
