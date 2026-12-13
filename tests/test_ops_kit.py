@@ -435,6 +435,35 @@ class OpsKitTests(TestCase):
             self.assertIn("vorstand@example.org", mail.outbox[0].to)
             self.assertTrue(AuditLog.objects.filter(action="ops.test_email").exists())
 
+    def test_logs_viewer_json_and_actions(self):
+        import json
+        from django.contrib.auth import get_user_model
+        from ops_kit.models import AuditLog
+
+        User = get_user_model()
+        admin = User.objects.create_superuser("logadmin", "log@example.org", "pw123456")
+        self.client.force_login(admin)
+        AuditLog.objects.create(action="LOG_ERROR", target="site_kit.views", details="Test-Fehler")
+        AuditLog.objects.create(action="LOG_WARNING", target="cal_kit.views", details="Test-Warnung")
+
+        r = self.client.get("/ops/logs/json/?level=all")
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["unread_errors"], 1)
+        self.assertGreaterEqual(len(data["entries"]), 2)
+
+        r_err = self.client.get("/ops/logs/json/?level=error")
+        self.assertEqual(len(r_err.json()["entries"]), 1)
+
+        r_read = self.client.post("/ops/logs/action/", data=json.dumps({"action": "mark_read"}), content_type="application/json")
+        self.assertEqual(r_read.status_code, 200)
+        self.assertEqual(r_read.json()["unread_errors"], 0)
+
+        r_clr = self.client.post("/ops/logs/action/", data=json.dumps({"action": "clear"}), content_type="application/json")
+        self.assertEqual(r_clr.status_code, 200)
+        self.assertEqual(AuditLog.objects.filter(action__startswith="LOG_").count(), 0)
+
     def test_no_missing_migrations(self):
         call_command("makemigrations", "ops_kit", "--check", "--dry-run", verbosity=0)
 
