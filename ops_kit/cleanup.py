@@ -62,11 +62,11 @@ def _collect_referenced_media_paths() -> set[str]:
         except Exception:
             continue
 
-    # Explicitly protect MediaAsset.variants JSON paths (may store relative paths without /media/ prefix)
+    # Explicitly protect MediaAsset.variants_json paths (may store relative paths without /media/ prefix)
     if apps.is_installed("design_studio"):
         try:
             MediaAsset = apps.get_model("design_studio", "MediaAsset")
-            for variants in MediaAsset.objects.values_list("variants", flat=True).iterator(chunk_size=500):
+            for variants in MediaAsset.objects.values_list("variants_json", flat=True).iterator(chunk_size=500):
                 if not isinstance(variants, dict):
                     continue
                 for v in variants.values():

@@ -466,6 +466,25 @@ class OpsKitTests(TestCase):
         r_after = self.client.get("/ops/logs/json/?level=all")
         self.assertEqual(len(r_after.json()["entries"]), 0)
 
+    def test_cleanup_protects_media_asset_variants_json(self):
+        import tempfile
+        from pathlib import Path
+        from design_studio.models import MediaAsset
+        from ops_kit.cleanup import _collect_referenced_media_paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.settings(MEDIA_ROOT=tmp):
+                rel_main = "design_studio/media/img/test-1234-full.webp"
+                rel_thumb = "design_studio/media/img/test-1234-thumb.webp"
+                MediaAsset.objects.create(
+                    title="Test",
+                    file=rel_main,
+                    variants_json={"thumb": {"path": rel_thumb, "url": f"/media/{rel_thumb}"}},
+                )
+                refs = _collect_referenced_media_paths()
+                self.assertIn(rel_main, refs)
+                self.assertIn(rel_thumb, refs)
+
     def test_no_missing_migrations(self):
         call_command("makemigrations", "ops_kit", "--check", "--dry-run", verbosity=0)
 
