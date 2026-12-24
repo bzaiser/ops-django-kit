@@ -183,7 +183,18 @@ def get_system_health() -> dict:
             "label": "Reverse-Proxy & HTTPS",
             "ok": proxy_ok,
             "level": "ok" if proxy_ok else "warning",
-            "detail": "SECURE_PROXY_SSL_HEADER + USE_X_FORWARDED_HOST aktiv" if proxy_ok else "Für Caddy/Nginx/Traefik SECURE_PROXY_SSL_HEADER & USE_X_FORWARDED_HOST=True setzen",
+            "detail": (
+                "SECURE_PROXY_SSL_HEADER + USE_X_FORWARDED_HOST aktiv (tatsächliche Host-Firewall & Docker-Port-Bindung separat prüfen)"
+                if proxy_ok
+                else "Für Caddy/Nginx/Traefik SECURE_PROXY_SSL_HEADER & USE_X_FORWARDED_HOST=True setzen"
+            ),
+        },
+        {
+            "key": "host_ports",
+            "label": "Docker-Port / Firewall (Host)",
+            "ok": False,
+            "level": "info",
+            "detail": "Aus dem Container nicht prüfbar: auf dem Host per 'docker ps' / 'ss -tulpn' prüfen (BIND_HOST=127.0.0.1 hinter Reverse Proxy empfohlen).",
         },
         {
             "key": "csrf_origins",
