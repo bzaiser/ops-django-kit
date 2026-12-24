@@ -36,6 +36,7 @@ KIT_GITHUB_REPOS = {
     "commerce_kit": "bzaiser/commerce-django-kit",
     "community_kit": "bzaiser/community-django-kit",
     "grid_kit": "bzaiser/grid-django-kit",
+    "language_kit": "bzaiser/language-django-kit",
     "seed_kit": "bzaiser/seed-django-kit",
     "ops_kit": "bzaiser/ops-django-kit",
 }
@@ -162,6 +163,7 @@ KIT_METADATA = {
     "commerce_kit": ("Produkte, Lager, Produktion & Shop", 'path("commerce/", include("commerce_kit.urls")),'),
     "community_kit": ("Community, Feed & Profile", 'path("community/", include("community_kit.urls")),'),
     "grid_kit": ("DataGrid-Tabellen", ""),
+    "language_kit": ("Mehrsprachigkeit (5 Sprachen & i18n)", 'path("i18n/", include("language_kit.urls")),'),
     "seed_kit": ("Demo-Daten Seeder", ""),
     "ops_kit": ("Ops & Auto-Updates", 'path("ops/", include("ops_kit.urls")),'),
 }

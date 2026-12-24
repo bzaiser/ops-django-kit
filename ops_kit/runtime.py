@@ -24,6 +24,7 @@ KIT_URL_ROUTES: dict[str, tuple[str, str]] = {
     "finance_kit": ("finance/", "finance_kit.urls"),
     "list_kit": ("lists/", "list_kit.urls"),
     "site_kit": ("", "site_kit.urls"),
+    "language_kit": ("i18n/", "language_kit.urls"),
     "ops_kit": ("ops/", "ops_kit.urls"),
 }
 
@@ -39,6 +40,7 @@ KNOWN_KITS: tuple[str, ...] = (
     "commerce_kit",
     "community_kit",
     "grid_kit",
+    "language_kit",
     "seed_kit",
     "ops_kit",
 )
