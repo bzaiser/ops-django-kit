@@ -12,6 +12,7 @@ from ops_kit.updater import _fetch_remote_head_sha, active_kit_repos
 
 class Command(BaseCommand):
     help = "Synchronisiert alle aktiven Baukasten-Kits persistent nach /opt/ds-pkg (nur geänderte Commits)."
+    requires_system_checks = []
 
     def add_arguments(self, parser):
         parser.add_argument(
