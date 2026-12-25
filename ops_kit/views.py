@@ -295,6 +295,13 @@ def get_updates_context():
             "removable": key not in protected,
         })
 
+    features_ctx = {}
+    try:
+        from design_studio.features import get_features_editor_context
+        features_ctx = get_features_editor_context()
+    except Exception:
+        features_ctx = {}
+
     return {
         "cfg": cfg,
         "has_github_token": bool((os.environ.get("OPS_GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()),
@@ -307,6 +314,7 @@ def get_updates_context():
         "domain_installed": domain_installed,
         "domain_removable": "domain_kit" not in protected,
         "domain_modules": domain_modules,
+        **features_ctx,
     }
 
 
