@@ -16,6 +16,8 @@ from django.core.cache import cache
 from django.db.models.signals import post_save, pre_save
 from django.http import HttpResponse
 
+from .security_headers import apply_security_headers, maybe_serve_security_txt
+
 logger = logging.getLogger(__name__)
 
 # Thresholds & windows (seconds)
@@ -331,6 +333,10 @@ class SecurityMonitorMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        sec_txt = maybe_serve_security_txt(request)
+        if sec_txt is not None:
+            return apply_security_headers(request, sec_txt)
+
         # Active brute-force lockout ONLY on login POSTs
         if getattr(request, "method", "") == "POST":
             path_l = (getattr(request, "path", "") or "").lower()
@@ -343,16 +349,16 @@ class SecurityMonitorMiddleware:
                         content_type="text/plain; charset=utf-8",
                     )
                     resp["Retry-After"] = str(LOGIN_LOCK_SECONDS)
-                    return resp
+                    return apply_security_headers(request, resp)
 
         response = self.get_response(request)
         status = getattr(response, "status_code", 200)
         if status not in (403, 404):
-            return response
+            return apply_security_headers(request, response)
 
         ip = get_client_ip(request)
         if not ip:
-            return response
+            return apply_security_headers(request, response)
 
         if status == 404:
             path_l = (getattr(request, "path", "") or "").lower()
@@ -381,4 +387,4 @@ class SecurityMonitorMiddleware:
                     alert_title=f"Gehäufte 403-Zugriffe ({ip})",
                     alert_level="warning",
                 )
-        return response
+        return apply_security_headers(request, response)

@@ -489,6 +489,106 @@ class OpsKitTests(TestCase):
         call_command("makemigrations", "ops_kit", "--check", "--dry-run", verbosity=0)
 
 
+class SecurityHeadersTests(TestCase):
+    def _run_mw(self, path="/", method="GET", view_fn=None, **extra):
+        from django.http import HttpResponse
+        from django.test import RequestFactory
+        from ops_kit.security_monitor import SecurityMonitorMiddleware
+
+        rf = RequestFactory()
+        req = getattr(rf, method.lower())(path, **extra)
+        mw = SecurityMonitorMiddleware(view_fn or (lambda r: HttpResponse("ok")))
+        return mw(req)
+
+    def test_default_security_headers_applied(self):
+        resp = self._run_mw("/")
+        self.assertEqual(resp["X-Content-Type-Options"], "nosniff")
+        self.assertIn(resp["X-Frame-Options"], ("DENY", "SAMEORIGIN"))
+        self.assertIn(resp["Referrer-Policy"], ("same-origin", "strict-origin-when-cross-origin"))
+        self.assertEqual(resp["Cross-Origin-Opener-Policy"], "same-origin")
+        self.assertIn("camera=()", resp["Permissions-Policy"])
+        self.assertIn("default-src 'self'", resp["Content-Security-Policy"])
+        self.assertIn("frame-ancestors 'self'", resp["Content-Security-Policy"])
+        # DEBUG=True & HTTP -> no HSTS, no upgrade-insecure-requests
+        self.assertNotIn("Strict-Transport-Security", resp)
+        self.assertNotIn("upgrade-insecure-requests", resp["Content-Security-Policy"])
+
+        with self.settings(X_FRAME_OPTIONS="SAMEORIGIN", SECURE_REFERRER_POLICY="strict-origin-when-cross-origin"):
+            resp_same = self._run_mw("/")
+            self.assertEqual(resp_same["X-Frame-Options"], "SAMEORIGIN")
+            self.assertEqual(resp_same["Referrer-Policy"], "strict-origin-when-cross-origin")
+
+    def test_hsts_and_upgrade_only_on_prod_https(self):
+        with self.settings(DEBUG=False):
+            resp_http = self._run_mw("/")
+            self.assertNotIn("Strict-Transport-Security", resp_http)
+
+            resp_https = self._run_mw("/", HTTP_X_FORWARDED_PROTO="https")
+            self.assertEqual(
+                resp_https["Strict-Transport-Security"],
+                "max-age=31536000; includeSubDomains",
+            )
+            self.assertIn("upgrade-insecure-requests", resp_https["Content-Security-Policy"])
+
+    def test_respects_existing_headers_and_xframe_exempt(self):
+        from django.http import HttpResponse
+
+        def custom_view(request):
+            r = HttpResponse("ok")
+            r["X-Frame-Options"] = "DENY"
+            r["Content-Security-Policy"] = "default-src 'none'"
+            r["X-Powered-By"] = "Django"
+            return r
+
+        resp = self._run_mw("/", view_fn=custom_view)
+        self.assertEqual(resp["X-Frame-Options"], "DENY")
+        self.assertEqual(resp["Content-Security-Policy"], "default-src 'none'")
+        self.assertNotIn("X-Powered-By", resp)
+
+        def exempt_view(request):
+            r = HttpResponse("ok")
+            r.xframe_options_exempt = True
+            return r
+
+        resp_ex = self._run_mw("/", view_fn=exempt_view)
+        self.assertNotIn("X-Frame-Options", resp_ex)
+
+    def test_csp_overrides_report_only_and_disable(self):
+        with self.settings(OPS_SECURITY_CSP_EXTRA_FRAME="https://www.youtube.com"):
+            resp = self._run_mw("/")
+            self.assertIn("frame-src 'self' https://www.youtube.com", resp["Content-Security-Policy"])
+
+        with self.settings(OPS_SECURITY_CSP_REPORT_ONLY=True):
+            resp = self._run_mw("/")
+            self.assertNotIn("Content-Security-Policy", resp)
+            self.assertIn("default-src 'self'", resp["Content-Security-Policy-Report-Only"])
+
+        with self.settings(OPS_SECURITY_HEADERS_ENABLED=False):
+            resp = self._run_mw("/")
+            self.assertNotIn("Content-Security-Policy", resp)
+            self.assertNotIn("Permissions-Policy", resp)
+
+    def test_security_txt_served_with_contact_fallbacks(self):
+        with self.settings(DEFAULT_FROM_EMAIL="noreply@localhost"):
+            resp = self._run_mw("/.well-known/security.txt", HTTP_HOST="greatsmallstuff.de")
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("text/plain", resp["Content-Type"])
+            body = resp.content.decode("utf-8")
+            self.assertIn("Contact: mailto:security@greatsmallstuff.de", body)
+            self.assertIn("Expires: ", body)
+            self.assertIn("Preferred-Languages: de, en", body)
+            self.assertIn("Canonical: https://greatsmallstuff.de/.well-known/security.txt", body)
+            self.assertEqual(resp["X-Content-Type-Options"], "nosniff")
+
+        with self.settings(DEFAULT_FROM_EMAIL="Team <info@greatsmallstuff.de>"):
+            resp2 = self._run_mw("/.well-known/security.txt", HTTP_HOST="greatsmallstuff.de")
+            self.assertIn("Contact: mailto:info@greatsmallstuff.de", resp2.content.decode("utf-8"))
+
+        with self.settings(OPS_SECURITY_CONTACT="sec@example.org"):
+            resp3 = self._run_mw("/.well-known/security.txt", HTTP_HOST="greatsmallstuff.de")
+            self.assertIn("Contact: mailto:sec@example.org", resp3.content.decode("utf-8"))
+
+
 if __name__ == "__main__":
     from django.test.runner import DiscoverRunner
     call_command("migrate", verbosity=0)
