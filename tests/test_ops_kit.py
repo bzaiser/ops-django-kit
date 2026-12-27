@@ -568,6 +568,22 @@ class SecurityHeadersTests(TestCase):
             self.assertNotIn("Content-Security-Policy", resp)
             self.assertNotIn("Permissions-Policy", resp)
 
+    def test_strict_csp_uses_per_request_nonce(self):
+        from django.http import HttpResponse
+
+        captured = {}
+
+        def strict_view(request):
+            captured["nonce"] = request.csp_nonce
+            request._ops_strict_csp = True
+            return HttpResponse("ok")
+
+        resp = self._run_mw("/", view_fn=strict_view)
+        csp = resp["Content-Security-Policy"]
+        self.assertTrue(captured["nonce"])
+        self.assertIn(f"script-src 'self' 'nonce-{captured['nonce']}'", csp)
+        self.assertNotIn("script-src 'self' 'unsafe-inline'", csp)
+
     def test_security_txt_served_with_contact_fallbacks(self):
         with self.settings(DEFAULT_FROM_EMAIL="noreply@localhost"):
             resp = self._run_mw("/.well-known/security.txt", HTTP_HOST="greatsmallstuff.de")

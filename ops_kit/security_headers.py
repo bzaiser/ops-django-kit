@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 import os
+import secrets
 
 from django.conf import settings
 from django.http import HttpResponse
@@ -74,8 +75,27 @@ def _merge_directive(base: str, extra_setting: str) -> str:
     return f"{base} {extra}"
 
 
-def build_csp_header(request=None) -> str:
-    """Build a Baukasten-compatible Content-Security-Policy header value."""
+def ensure_csp_nonce(request) -> str:
+    """Attach and return a per-request CSP nonce string."""
+    if request is None:
+        return ""
+    nonce = getattr(request, "csp_nonce", "")
+    if not nonce:
+        nonce = secrets.token_urlsafe(16)
+        try:
+            request.csp_nonce = nonce
+        except Exception:
+            return ""
+    return nonce
+
+
+def build_csp_header(request=None, strict_script: bool = False) -> str:
+    """Build a Baukasten-compatible Content-Security-Policy header value.
+
+    When ``strict_script`` is True (or ``request._ops_strict_csp`` is set by a
+    public frontend view), ``script-src`` drops ``'unsafe-inline'`` and uses a
+    per-request ``'nonce-...'`` instead.
+    """
     override = _get_setting("OPS_SECURITY_CSP", None)
     if override is not None:
         val = str(override).strip()
@@ -83,9 +103,16 @@ def build_csp_header(request=None) -> str:
             return ""
         return val
 
+    use_strict = bool(strict_script or (request is not None and getattr(request, "_ops_strict_csp", False)))
+    if use_strict:
+        nonce = ensure_csp_nonce(request)
+        script_base = f"script-src 'self' 'nonce-{nonce}'" if nonce else "script-src 'self'"
+    else:
+        script_base = "script-src 'self' 'unsafe-inline'"
+
     directives = [
         "default-src 'self'",
-        _merge_directive("script-src 'self' 'unsafe-inline'", "OPS_SECURITY_CSP_EXTRA_SCRIPT"),
+        _merge_directive(script_base, "OPS_SECURITY_CSP_EXTRA_SCRIPT"),
         _merge_directive("style-src 'self' 'unsafe-inline'", "OPS_SECURITY_CSP_EXTRA_STYLE"),
         _merge_directive("img-src 'self' data: blob: https:", "OPS_SECURITY_CSP_EXTRA_IMG"),
         _merge_directive("font-src 'self' data:", "OPS_SECURITY_CSP_EXTRA_FONT"),
@@ -126,7 +153,11 @@ def apply_security_headers(request, response):
         response.setdefault("Cross-Origin-Opener-Policy", coop)
 
     if "Content-Security-Policy" not in response and "Content-Security-Policy-Report-Only" not in response:
-        csp = build_csp_header(request)
+        strict_flag = bool(
+            (request is not None and getattr(request, "_ops_strict_csp", False))
+            or getattr(response, "_ops_strict_csp", False)
+        )
+        csp = build_csp_header(request, strict_script=strict_flag)
         if csp:
             header_name = (
                 "Content-Security-Policy-Report-Only"
