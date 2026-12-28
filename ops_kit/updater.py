@@ -57,6 +57,50 @@ def get_local_app_version() -> str:
     return ""
 
 
+def _read_git_head_sha(base_dir: Path) -> str:
+    """Read HEAD commit SHA directly from .git/HEAD without needing the git binary."""
+    git_dir = base_dir / ".git"
+    head_file = git_dir / "HEAD"
+    if not head_file.is_file():
+        return ""
+    try:
+        head = head_file.read_text(encoding="utf-8", errors="ignore").strip()
+        if head.startswith("ref:"):
+            ref = head.split(":", 1)[1].strip()
+            ref_file = git_dir / ref
+            if ref_file.is_file():
+                sha = ref_file.read_text(encoding="utf-8", errors="ignore").strip()
+                return sha[:12] if sha else ""
+            packed = git_dir / "packed-refs"
+            if packed.is_file():
+                for line in packed.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    if line.startswith("#") or line.startswith("^") or " " not in line:
+                        continue
+                    sha, name = line.split(" ", 1)
+                    if name.strip() == ref and sha:
+                        return sha[:12]
+            return ""
+        if len(head) >= 7 and all(c in "0123456789abcdefABCDEF" for c in head[:7]):
+            return head[:12]
+    except Exception:
+        pass
+    return ""
+
+
+def _extract_sha_from_version(version_str: str) -> str:
+    """Extract commit hash from git describe VERSION string (e.g. v2.0.0-72-g2c97225 -> 2c97225)."""
+    import re
+    s = (version_str or "").strip()
+    if not s:
+        return ""
+    m = re.search(r"-g([0-9a-fA-F]{7,40})$", s)
+    if m:
+        return m.group(1)[:12].lower()
+    if re.fullmatch(r"[0-9a-fA-F]{7,40}", s):
+        return s[:12].lower()
+    return ""
+
+
 def get_local_app_commit() -> str:
     base_dir = Path(getattr(settings, "BASE_DIR", "."))
     if (base_dir / ".git").exists():
@@ -72,7 +116,10 @@ def get_local_app_commit() -> str:
                 return proc.stdout.strip()[:12]
         except Exception:
             pass
-    return ""
+        sha = _read_git_head_sha(base_dir)
+        if sha:
+            return sha
+    return _extract_sha_from_version(get_local_app_version())
 
 
 def _update_progress(cfg: UpdateSettings, message: str, status: str = "running"):
@@ -732,7 +779,7 @@ def check_github_updates(cfg: UpdateSettings | None = None, force: bool = False,
                 rel_info["url"] = f"https://github.com/{app_repo}"
                 rel_info["message"] = cmsg
                 rel_info["full_message"] = full_cmsg
-                if rsha and lsha and rsha != lsha:
+                if rsha and lsha and not (rsha.startswith(lsha) or lsha.startswith(rsha)):
                     rel_info["update_available"] = True
                     has_updates = True
             except Exception as exc:
@@ -842,6 +889,7 @@ def apply_nas_updates(cfg: UpdateSettings | None = None, reload_gunicorn: bool =
             buf.write(f"Pre-Update-Backup Warnung: {exc}\n")
 
     # 1. Update app repo if .git exists and update_available
+    app_update_error = False
     app_item = next((i for i in items if i.get("kind") == "app" and i.get("update_available")), None)
     if app_item and (base_dir / ".git").is_dir():
         _update_progress(cfg, f"▶ [1/4] Führe git pull für {app_item.get('repo', 'App')} aus...")
@@ -857,17 +905,25 @@ def apply_nas_updates(cfg: UpdateSettings | None = None, reload_gunicorn: bool =
             gout = (gproc.stdout or "") + ("\n" + gproc.stderr if gproc.stderr else "")
             if gh_token:
                 gout = gout.replace(gh_token, "***")
-            if gproc.returncode != 0 and ("permission denied" in gout.lower() or "insufficient permission" in gout.lower()):
-                gout += "\nHinweis: Dateirechte im Container gehören noch root — bitte einmalig ./docker/update-fast.sh auf dem Server ausführen."
-            buf.write(f"App Update (git pull):\n{gout}\n")
-            local_head = get_local_app_commit()
-            if local_head:
-                known = dict(cfg.installed_commits_json or {})
-                known["app"] = local_head
-                cfg.installed_commits_json = known
-                app_item["local"] = local_head
-                app_item["update_available"] = False
+            if gproc.returncode != 0:
+                app_update_error = True
+                if "permission denied" in gout.lower() or "insufficient permission" in gout.lower():
+                    gout += "\nHinweis: Dateirechte im Container gehören noch root — bitte einmalig ./docker/update-fast.sh auf dem Server ausführen."
+                buf.write(f"App Update (git pull FEHLGESCHLAGEN, Exit {gproc.returncode}):\n{gout}\n")
+            else:
+                buf.write(f"App Update (git pull):\n{gout}\n")
+                local_head = get_local_app_commit()
+                if local_head:
+                    known = dict(cfg.installed_commits_json or {})
+                    known["app"] = local_head
+                    cfg.installed_commits_json = known
+                    app_item["local"] = local_head
+                    app_item["update_available"] = False
+        except FileNotFoundError:
+            app_update_error = True
+            buf.write("App Update fehlgeschlagen: 'git' ist im Container nicht installiert. Bitte Dockerfile um 'git' ergänzen oder ./docker/update-fast.sh auf dem Server ausführen.\n")
         except Exception as exc:
+            app_update_error = True
             buf.write(f"App Update Warnung: {exc}\n")
     else:
         _update_progress(cfg, "▶ [1/4] App-Code ist aktuell.")
@@ -946,10 +1002,14 @@ def apply_nas_updates(cfg: UpdateSettings | None = None, reload_gunicorn: bool =
     if updated_kit_commits:
         write_kit_commits(updated_kit_commits, base_dir)
 
-    _update_progress(cfg, "▶ [4/4] Updates erfolgreich eingespielt! Starte Server neu...")
+    _update_progress(
+        cfg,
+        "▶ [4/4] Updates mit Warnungen/Fehlern abgeschlossen." if app_update_error else "▶ [4/4] Updates erfolgreich eingespielt! Starte Server neu...",
+        status="error" if app_update_error else "updated",
+    )
     cfg = UpdateSettings.get_solo()
     cfg.installed_commits_json = known
-    cfg.last_status = "updated"
+    cfg.last_status = "error" if app_update_error else "updated"
     cfg.last_log = f"{cfg.last_log}\n\nDetail-Protokoll:\n{out}"[-4000:]
     if isinstance(cfg.last_result_json, dict):
         cfg.last_result_json["has_updates"] = any(i.get("update_available") for i in items)
